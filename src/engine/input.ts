@@ -1,4 +1,5 @@
-import type { PlayerInputState } from '../types/game';
+import { CONTROL_LAYOUTS, DEFAULT_CONTROL_LAYOUT } from '../data/controls';
+import type { ControlLayoutId, PlayerInputState } from '../types/game';
 
 function emptyInput(): PlayerInputState {
   return {
@@ -18,6 +19,14 @@ function emptyInput(): PlayerInputState {
   };
 }
 
+function hasAnyCode(set: ReadonlySet<string>, codes: readonly string[]): boolean {
+  for (let i = 0; i < codes.length; i++) {
+    const code = codes[i];
+    if (code !== undefined && set.has(code)) return true;
+  }
+  return false;
+}
+
 export class InputManager {
   private keysDown = new Set<string>();
   private pendingPresses = new Set<string>();
@@ -28,16 +37,28 @@ export class InputManager {
   private pauseJustPressed = false;
   private prevEscapeOrP = false;
   private anyInputTimestamp = performance.now();
+  private controlLayout: ControlLayoutId = DEFAULT_CONTROL_LAYOUT;
 
-  constructor() {
+  constructor(initialLayout: ControlLayoutId = DEFAULT_CONTROL_LAYOUT) {
+    this.controlLayout = initialLayout;
     this.handleKeyDown = this.handleKeyDown.bind(this);
     this.handleKeyUp = this.handleKeyUp.bind(this);
     this.handleBlur = this.handleBlur.bind(this);
+    this.resetIdleTimer = this.resetIdleTimer.bind(this);
+  }
+
+  setControlLayout(layout: ControlLayoutId): void {
+    this.controlLayout = layout;
+  }
+
+  getControlLayout(): ControlLayoutId {
+    return this.controlLayout;
   }
 
   attach(): void {
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
+    window.addEventListener('pointerdown', this.resetIdleTimer);
     window.addEventListener('blur', this.handleBlur);
     document.addEventListener('visibilitychange', this.handleBlur);
   }
@@ -45,6 +66,7 @@ export class InputManager {
   detach(): void {
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
+    window.removeEventListener('pointerdown', this.resetIdleTimer);
     window.removeEventListener('blur', this.handleBlur);
     document.removeEventListener('visibilitychange', this.handleBlur);
   }
@@ -57,11 +79,15 @@ export class InputManager {
     this.prevP1 = emptyInput();
     this.prevP2 = emptyInput();
     this.pauseJustPressed = false;
+    this.prevEscapeOrP = false;
   }
 
   private handleBlur(): void {
     this.keysDown.clear();
     this.pendingPresses.clear();
+    this.prevP1 = emptyInput();
+    this.prevP2 = emptyInput();
+    this.prevEscapeOrP = false;
   }
 
   private handleKeyDown(e: KeyboardEvent): void {
@@ -98,11 +124,22 @@ export class InputManager {
     this.anyInputTimestamp = performance.now();
   }
 
-  private readGamepad(index: number): Partial<PlayerInputState> {
-    if (typeof navigator === 'undefined' || !navigator.getGamepads) return {};
+  private readGamepad(index: number): {
+    left: boolean;
+    right: boolean;
+    up: boolean;
+    down: boolean;
+    jump: boolean;
+    shoot: boolean;
+    grenade: boolean;
+    switchWeapon: boolean;
+    aimLock: boolean;
+    start: boolean;
+  } | null {
+    if (typeof navigator === 'undefined' || !navigator.getGamepads) return null;
     const pads = navigator.getGamepads();
     const gp = pads[index];
-    if (!gp) return {};
+    if (!gp) return null;
 
     const axX = gp.axes[0] ?? 0;
     const axY = gp.axes[1] ?? 0;
@@ -119,47 +156,48 @@ export class InputManager {
       down: axY > 0.35 || btn(13),
       jump: btn(0), // A / Cross
       shoot: btn(2) || btn(7), // X / Square / RT
-      grenadeJustPressed: btn(1), // B / Circle
-      switchWeaponJustPressed: btn(3) || btn(5), // Y / RB
+      grenade: btn(1), // B / Circle
+      switchWeapon: btn(3) || btn(5), // Y / RB
       aimLock: btn(4) || btn(6), // LB / LT
-      startJustPressed: btn(9), // Start
+      start: btn(9), // Start
     };
   }
 
   pollFrame(): void {
     const k = this.keysDown;
+    const p = this.pendingPresses;
+    const layout = CONTROL_LAYOUTS[this.controlLayout];
+    const p1B = layout.p1Codes;
+    const p2B = layout.p2Codes;
+
     const gp1 = this.readGamepad(0);
     const gp2 = this.readGamepad(1);
 
-    // P1: WASD, J shoot, K jump, L switch weapon, ShiftLeft aim-lock, Space grenade, Enter start
     const nextP1Raw = {
-      left: k.has('KeyA') || Boolean(gp1.left),
-      right: k.has('KeyD') || Boolean(gp1.right),
-      up: k.has('KeyW') || Boolean(gp1.up),
-      down: k.has('KeyS') || Boolean(gp1.down),
-      shoot: k.has('KeyJ') || Boolean(gp1.shoot),
-      jump: k.has('KeyK') || Boolean(gp1.jump),
-      switchWeapon: k.has('KeyL') || Boolean(gp1.switchWeaponJustPressed),
-      aimLock: k.has('ShiftLeft') || Boolean(gp1.aimLock),
-      grenade: k.has('Space') || Boolean(gp1.grenadeJustPressed),
-      start: k.has('Enter') || Boolean(gp1.startJustPressed),
+      left: hasAnyCode(k, p1B.left) || Boolean(gp1?.left),
+      right: hasAnyCode(k, p1B.right) || Boolean(gp1?.right),
+      up: hasAnyCode(k, p1B.up) || Boolean(gp1?.up),
+      down: hasAnyCode(k, p1B.down) || Boolean(gp1?.down),
+      shoot: hasAnyCode(k, p1B.shoot) || Boolean(gp1?.shoot),
+      jump: hasAnyCode(k, p1B.jump) || Boolean(gp1?.jump),
+      switchWeapon: hasAnyCode(k, p1B.switchWeapon) || Boolean(gp1?.switchWeapon),
+      aimLock: hasAnyCode(k, p1B.aimLock) || Boolean(gp1?.aimLock),
+      grenade: hasAnyCode(k, p1B.grenade) || Boolean(gp1?.grenade),
+      start: hasAnyCode(k, p1B.start) || Boolean(gp1?.start),
     };
 
-    // P2: Arrows, Numpad1 shoot, Numpad2 jump, Numpad3 switch, ShiftRight aim-lock, Numpad0 grenade, NumpadEnter/Backslash join/start
     const nextP2Raw = {
-      left: k.has('ArrowLeft') || Boolean(gp2.left),
-      right: k.has('ArrowRight') || Boolean(gp2.right),
-      up: k.has('ArrowUp') || Boolean(gp2.up),
-      down: k.has('ArrowDown') || Boolean(gp2.down),
-      shoot: k.has('Numpad1') || Boolean(gp2.shoot),
-      jump: k.has('Numpad2') || Boolean(gp2.jump),
-      switchWeapon: k.has('Numpad3') || Boolean(gp2.switchWeaponJustPressed),
-      aimLock: k.has('ShiftRight') || Boolean(gp2.aimLock),
-      grenade: k.has('Numpad0') || Boolean(gp2.grenadeJustPressed),
-      start: k.has('NumpadEnter') || k.has('Backslash') || Boolean(gp2.startJustPressed),
+      left: hasAnyCode(k, p2B.left) || Boolean(gp2?.left),
+      right: hasAnyCode(k, p2B.right) || Boolean(gp2?.right),
+      up: hasAnyCode(k, p2B.up) || Boolean(gp2?.up),
+      down: hasAnyCode(k, p2B.down) || Boolean(gp2?.down),
+      shoot: hasAnyCode(k, p2B.shoot) || Boolean(gp2?.shoot),
+      jump: hasAnyCode(k, p2B.jump) || Boolean(gp2?.jump),
+      switchWeapon: hasAnyCode(k, p2B.switchWeapon) || Boolean(gp2?.switchWeapon),
+      aimLock: hasAnyCode(k, p2B.aimLock) || Boolean(gp2?.aimLock),
+      grenade: hasAnyCode(k, p2B.grenade) || Boolean(gp2?.grenade),
+      start: hasAnyCode(k, p2B.start) || Boolean(gp2?.start),
     };
-
-    const p = this.pendingPresses;
 
     this.p1State = {
       left: nextP1Raw.left,
@@ -167,16 +205,19 @@ export class InputManager {
       up: nextP1Raw.up,
       down: nextP1Raw.down,
       shoot: nextP1Raw.shoot,
-      shootJustPressed: (nextP1Raw.shoot && !this.prevP1.shoot) || p.has('KeyJ'),
+      shootJustPressed: (nextP1Raw.shoot && !this.prevP1.shoot) || hasAnyCode(p, p1B.shoot),
       jump: nextP1Raw.jump,
-      jumpJustPressed: (nextP1Raw.jump && !this.prevP1.jump) || p.has('KeyK'),
+      jumpJustPressed: (nextP1Raw.jump && !this.prevP1.jump) || hasAnyCode(p, p1B.jump),
       jumpJustReleased: !nextP1Raw.jump && this.prevP1.jump,
       switchWeaponJustPressed:
-        (nextP1Raw.switchWeapon && !this.prevP1.switchWeaponJustPressed) || p.has('KeyL'),
+        (nextP1Raw.switchWeapon && !this.prevP1.switchWeaponJustPressed) ||
+        hasAnyCode(p, p1B.switchWeapon),
       aimLock: nextP1Raw.aimLock,
       grenadeJustPressed:
-        (nextP1Raw.grenade && !this.prevP1.grenadeJustPressed) || p.has('Space'),
-      startJustPressed: (nextP1Raw.start && !this.prevP1.startJustPressed) || p.has('Enter'),
+        (nextP1Raw.grenade && !this.prevP1.grenadeJustPressed) ||
+        hasAnyCode(p, p1B.grenade),
+      startJustPressed:
+        (nextP1Raw.start && !this.prevP1.startJustPressed) || hasAnyCode(p, p1B.start),
     };
 
     this.prevP1 = {
@@ -192,19 +233,19 @@ export class InputManager {
       up: nextP2Raw.up,
       down: nextP2Raw.down,
       shoot: nextP2Raw.shoot,
-      shootJustPressed: (nextP2Raw.shoot && !this.prevP2.shoot) || p.has('Numpad1'),
+      shootJustPressed: (nextP2Raw.shoot && !this.prevP2.shoot) || hasAnyCode(p, p2B.shoot),
       jump: nextP2Raw.jump,
-      jumpJustPressed: (nextP2Raw.jump && !this.prevP2.jump) || p.has('Numpad2'),
+      jumpJustPressed: (nextP2Raw.jump && !this.prevP2.jump) || hasAnyCode(p, p2B.jump),
       jumpJustReleased: !nextP2Raw.jump && this.prevP2.jump,
       switchWeaponJustPressed:
-        (nextP2Raw.switchWeapon && !this.prevP2.switchWeaponJustPressed) || p.has('Numpad3'),
+        (nextP2Raw.switchWeapon && !this.prevP2.switchWeaponJustPressed) ||
+        hasAnyCode(p, p2B.switchWeapon),
       aimLock: nextP2Raw.aimLock,
       grenadeJustPressed:
-        (nextP2Raw.grenade && !this.prevP2.grenadeJustPressed) || p.has('Numpad0'),
+        (nextP2Raw.grenade && !this.prevP2.grenadeJustPressed) ||
+        hasAnyCode(p, p2B.grenade),
       startJustPressed:
-        (nextP2Raw.start && !this.prevP2.startJustPressed) ||
-        p.has('NumpadEnter') ||
-        p.has('Backslash'),
+        (nextP2Raw.start && !this.prevP2.startJustPressed) || hasAnyCode(p, p2B.start),
     };
 
     this.prevP2 = {

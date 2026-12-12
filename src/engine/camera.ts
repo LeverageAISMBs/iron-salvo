@@ -56,7 +56,16 @@ export class Camera {
       if (this.x > this.maxReachedX) this.maxReachedX = this.x;
     } else {
       // Linear left-to-right forward-only camera (never scrolls backward!)
-      const desiredX = leadPlayerX - INTERNAL_WIDTH * 0.38;
+      const climb = stage.verticalClimbSection;
+      const inVerticalClimb =
+        climb !== undefined &&
+        leadPlayerX >= climb.xStart &&
+        leadPlayerX <= climb.xEnd &&
+        leadPlayerY >= climb.topY &&
+        leadPlayerY <= climb.bottomY;
+      const desiredX = inVerticalClimb
+        ? Math.min(climb.xEnd - INTERNAL_WIDTH * 0.55, leadPlayerX - INTERNAL_WIDTH * 0.38)
+        : leadPlayerX - INTERNAL_WIDTH * 0.38;
       if (desiredX > this.x) {
         this.x = Math.min(worldW - INTERNAL_WIDTH, desiredX);
       }

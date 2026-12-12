@@ -64,6 +64,9 @@ export function applyWeaponPickup(
 
   if (existingIdx !== -1) {
     const existing = nextSlots[existingIdx];
+    if (!existing) {
+      return { slots: nextSlots, activeIndex, leveledUp: false };
+    }
     const leveledUp = existing.level < 3;
     if (leveledUp) {
       existing.level = (existing.level + 1) as 1 | 2 | 3;
@@ -153,10 +156,38 @@ export function qualifiesForHighScore(score: number, entries: readonly HighScore
   if (score <= 0) return false;
   if (entries.length < 8) return true;
   const lowest = entries[entries.length - 1];
-  return score > lowest.score;
+  return lowest ? score > lowest.score : true;
 }
 
 export function sanitizeInitials(raw: string): string {
   const cleaned = raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 3);
   return cleaned.padEnd(3, 'A');
+}
+
+export function parseHighScores(raw: unknown): HighScoreEntry[] {
+  if (!Array.isArray(raw)) return [...DEFAULT_HIGH_SCORES];
+  const valid: HighScoreEntry[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    if (typeof obj.score !== 'number' || !Number.isFinite(obj.score)) continue;
+    const hero: HeroId = obj.hero === 'VEGA' ? 'VEGA' : 'ROOK';
+    const difficulty: Difficulty =
+      obj.difficulty === 'EASY' || obj.difficulty === 'HARD' || obj.difficulty === 'ARCADE'
+        ? obj.difficulty
+        : 'ARCADE';
+    const stage =
+      typeof obj.stage === 'number' && Number.isFinite(obj.stage)
+        ? Math.max(1, Math.min(5, Math.round(obj.stage)))
+        : 1;
+    valid.push({
+      initials: sanitizeInitials(typeof obj.initials === 'string' ? obj.initials : 'AAA'),
+      score: Math.max(0, Math.round(obj.score)),
+      stage,
+      hero,
+      difficulty,
+      date: typeof obj.date === 'string' ? obj.date.slice(0, 10) : '1989-11-04',
+    });
+  }
+  return valid.length > 0 ? sortAndTrimHighScores(valid) : [...DEFAULT_HIGH_SCORES];
 }

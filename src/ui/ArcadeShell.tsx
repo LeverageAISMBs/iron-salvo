@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { normalizeSettings } from '../data/controls';
 import { audioEngine } from '../engine/audio';
 import { InputManager } from '../engine/input';
 import { FixedTimestepLoop } from '../engine/loop';
 import {
   DEFAULT_HIGH_SCORES,
   HIGH_SCORES_STORAGE_KEY,
+  parseHighScores,
   SETTINGS_STORAGE_KEY,
   sortAndTrimHighScores,
 } from '../engine/rules';
@@ -17,25 +19,19 @@ function loadSettings(): GameSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
     if (raw) {
-      return JSON.parse(raw) as GameSettings;
+      return normalizeSettings(JSON.parse(raw));
     }
   } catch {
     // fallback
   }
-  return {
-    volume: 0.6,
-    muted: false,
-    crtEnabled: true,
-    difficulty: 'ARCADE',
-  };
+  return normalizeSettings(null);
 }
 
 function loadHighScores(): HighScoreEntry[] {
   try {
     const raw = localStorage.getItem(HIGH_SCORES_STORAGE_KEY);
     if (raw) {
-      const parsed = JSON.parse(raw) as HighScoreEntry[];
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      return parseHighScores(JSON.parse(raw));
     }
   } catch {
     // fallback
@@ -66,14 +62,17 @@ export function ArcadeShell(): React.ReactElement {
   const inputRef = useRef<InputManager | null>(null);
 
   const [settings, setSettings] = useState<GameSettings>(loadSettings);
+  const initialSettingsRef = useRef<GameSettings>(settings);
   const [highScores, setHighScores] = useState<HighScoreEntry[]>(loadHighScores);
   const [playerCount, setPlayerCount] = useState<1 | 2>(1);
   const [p1Hero, setP1Hero] = useState<HeroId>('ROOK');
   const [p2Hero, setP2Hero] = useState<HeroId>('VEGA');
   const [scale, setScale] = useState<number>(2);
+  const [controlsReturnScreen, setControlsReturnScreen] = useState<'TITLE' | 'OPTIONS' | 'PAUSED'>('TITLE');
 
   const [hud, setHud] = useState<HudSnapshot>({
     screen: 'TITLE',
+    campaignRunId: 1,
     playerCount: 1,
     stageIndex: 1,
     stageName: 'JUNGLE RIVERBASE',
@@ -103,13 +102,13 @@ export function ArcadeShell(): React.ReactElement {
     qualifiesHighScore: false,
   });
 
-  // Integer scaling calculation
+  // Integer scaling calculation above 384x216; proportional fit below 384px wide
   useEffect(() => {
     const updateScale = (): void => {
       const vw = window.innerWidth;
       const vh = window.innerHeight;
-      const intScale = Math.max(1, Math.floor(Math.min(vw / INTERNAL_WIDTH, vh / INTERNAL_HEIGHT)));
-      setScale(intScale);
+      const fitScale = Math.min(vw / INTERNAL_WIDTH, vh / INTERNAL_HEIGHT);
+      setScale(fitScale >= 1 ? Math.floor(fitScale) : Math.max(0.5, fitScale));
     };
     updateScale();
     window.addEventListener('resize', updateScale);
@@ -123,16 +122,17 @@ export function ArcadeShell(): React.ReactElement {
 
   // Mount single canvas + 60Hz fixed-timestep loop once
   useEffect(() => {
-    const input = new InputManager();
+    const bootSettings = initialSettingsRef.current;
+    const input = new InputManager(bootSettings.controlLayout);
     input.attach();
     input.resetIdleTimer();
     inputRef.current = input;
 
-    const sim = new GameSimulation(input, settings, (snapshot) => {
+    const sim = new GameSimulation(input, bootSettings, (snapshot) => {
       setHud(snapshot);
     });
     simRef.current = sim;
-    audioEngine.setVolume(settings.volume, settings.muted);
+    audioEngine.setVolume(bootSettings.volume, bootSettings.muted);
 
     // Support ?autostart=1 to skip directly into Stage 1 gameplay
     const params = new URLSearchParams(window.location.search);
@@ -144,7 +144,7 @@ export function ArcadeShell(): React.ReactElement {
       () => {
         sim.fixedUpdate();
       },
-      () => {
+      (_alpha) => {
         const canvas = canvasRef.current;
         if (!canvas) return;
         const ctx = canvas.getContext('2d');
@@ -158,29 +158,30 @@ export function ArcadeShell(): React.ReactElement {
     return () => {
       loop.stop();
       input.detach();
-      audioEngine.stopMusic();
+      sim.destroy();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Enter / Space starts from Title screen
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent): void => {
       audioEngine.unlock();
-      if (hud.screen === 'TITLE' && (e.code === 'Enter' || e.code === 'Space')) {
+      if (hud.screen === 'TITLE' && !hud.attractMode && (e.code === 'Enter' || e.code === 'Space')) {
         e.preventDefault();
         audioEngine.playMenuBlip(true);
+        inputRef.current?.clearAll();
         simRef.current?.startNewCampaign(playerCount, p1Hero, p2Hero, 0);
         canvasRef.current?.focus();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [hud.screen, playerCount, p1Hero, p2Hero]);
+  }, [hud.screen, hud.attractMode, playerCount, p1Hero, p2Hero]);
 
   const handleUpdateSettings = useCallback((next: GameSettings): void => {
     setSettings(next);
     audioEngine.setVolume(next.volume, next.muted);
+    inputRef.current?.setControlLayout(next.controlLayout);
     if (simRef.current) {
       simRef.current.settings = { ...next };
     }
@@ -191,10 +192,23 @@ export function ArcadeShell(): React.ReactElement {
     }
   }, []);
 
-  const handleGoScreen = useCallback((screen: HudSnapshot['screen']): void => {
-    audioEngine.unlock();
-    audioEngine.playMenuBlip(false);
-    simRef.current?.setScreen(screen);
+  const handleGoScreen = useCallback(
+    (screen: HudSnapshot['screen']): void => {
+      audioEngine.unlock();
+      audioEngine.playMenuBlip(false);
+      if (screen === 'CONTROLS') {
+        setControlsReturnScreen(
+          hud.screen === 'PAUSED' ? 'PAUSED' : hud.screen === 'OPTIONS' ? 'OPTIONS' : 'TITLE'
+        );
+      }
+      simRef.current?.setScreen(screen);
+    },
+    [hud.screen]
+  );
+
+  const handleSelectHeroes = useCallback((p1: HeroId, p2: HeroId): void => {
+    setP1Hero(p1);
+    setP2Hero(p2);
   }, []);
 
   const handleLaunchGame = useCallback((): void => {
@@ -236,7 +250,7 @@ export function ArcadeShell(): React.ReactElement {
         initials,
         score: hud.finalScore,
         stage: hud.stageIndex,
-        hero: p1Hero,
+        hero: hud.p1.hero,
         difficulty: settings.difficulty,
         date: new Date().toISOString().slice(0, 10),
       };
@@ -247,12 +261,14 @@ export function ArcadeShell(): React.ReactElement {
       } catch {
         // ignore
       }
+      simRef.current?.refreshCachedHighScores();
     },
-    [highScores, hud.finalScore, hud.stageIndex, p1Hero, settings.difficulty]
+    [highScores, hud.finalScore, hud.stageIndex, hud.p1.hero, settings.difficulty]
   );
 
-  const displayW = INTERNAL_WIDTH * scale;
-  const displayH = INTERNAL_HEIGHT * scale;
+  const displayW = Math.round(INTERNAL_WIDTH * scale);
+  const displayH = Math.round(INTERNAL_HEIGHT * scale);
+  const showMenus = hud.attractMode || (hud.screen !== 'PLAYING' && hud.screen !== 'STAGE_INTRO');
 
   return (
     <main className="w-screen h-screen bg-[#05070d] flex items-center justify-center overflow-hidden relative">
@@ -302,27 +318,27 @@ export function ArcadeShell(): React.ReactElement {
           </div>
         )}
 
-        <Menus
-          hud={hud}
-          playerCount={playerCount}
-          p1Hero={p1Hero}
-          p2Hero={p2Hero}
-          settings={settings}
-          highScores={highScores}
-          onGoScreen={handleGoScreen}
-          onSelectMode={setPlayerCount}
-          onSelectHeroes={(p1, p2) => {
-            setP1Hero(p1);
-            setP2Hero(p2);
-          }}
-          onLaunchGame={handleLaunchGame}
-          onUpdateSettings={handleUpdateSettings}
-          onResume={handleResume}
-          onRestartStage={handleRestartStage}
-          onContinue={handleContinue}
-          onNextStage={handleNextStage}
-          onSubmitHighScore={handleSubmitHighScore}
-        />
+        {showMenus && (
+          <Menus
+            hud={hud}
+            playerCount={playerCount}
+            p1Hero={p1Hero}
+            p2Hero={p2Hero}
+            settings={settings}
+            highScores={highScores}
+            controlsReturnScreen={controlsReturnScreen}
+            onGoScreen={handleGoScreen}
+            onSelectMode={setPlayerCount}
+            onSelectHeroes={handleSelectHeroes}
+            onLaunchGame={handleLaunchGame}
+            onUpdateSettings={handleUpdateSettings}
+            onResume={handleResume}
+            onRestartStage={handleRestartStage}
+            onContinue={handleContinue}
+            onNextStage={handleNextStage}
+            onSubmitHighScore={handleSubmitHighScore}
+          />
+        )}
 
         {settings.crtEnabled && (
           <>

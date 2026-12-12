@@ -1,4 +1,5 @@
 import { ENEMY_CONFIGS } from '../data/enemies';
+import { MINI_BOSS_GRIDS } from '../data/sprites';
 import { resolveHorizontalTileCollision, resolveVerticalTileCollision } from '../engine/collision';
 import type { ObjectPool } from '../engine/pool';
 import { DIFFICULTY_MODIFIERS } from '../engine/rules';
@@ -11,7 +12,7 @@ import type {
   ProjectileEntity,
 } from '../types/entities';
 import type { Difficulty, WeaponId } from '../types/game';
-import { INTERNAL_WIDTH, TILE_SIZE, type StageConfig } from '../types/level';
+import { INTERNAL_WIDTH, type StageConfig } from '../types/level';
 import { spawnParticleBurst, spawnProjectile } from './projectiles';
 
 let nextEnemyUid = 1;
@@ -52,12 +53,12 @@ export function spawnEnemy(
   y: number,
   difficulty: Difficulty,
   opts?: {
-    facing?: 1 | -1;
-    dropWeapon?: WeaponId;
-    dropGrenade?: boolean;
-    wallAttached?: 'CEILING' | 'WALL_LEFT' | 'WALL_RIGHT';
-    patrolMinX?: number;
-    patrolMaxX?: number;
+    facing?: 1 | -1 | undefined;
+    dropWeapon?: WeaponId | undefined;
+    dropGrenade?: boolean | undefined;
+    wallAttached?: 'CEILING' | 'WALL_LEFT' | 'WALL_RIGHT' | undefined;
+    patrolMinX?: number | undefined;
+    patrolMaxX?: number | undefined;
   }
 ): EnemyEntity | null {
   const e = pool.acquire();
@@ -116,8 +117,7 @@ export function updateEnemies(
   projectiles: ObjectPool<ProjectileEntity>,
   particles: ObjectPool<ParticleEntity>,
   camX: number,
-  difficulty: Difficulty,
-  onDropLoot: (e: EnemyEntity) => void
+  difficulty: Difficulty
 ): void {
   const diff = DIFFICULTY_MODIFIERS[difficulty];
   let activeAttackBudget = 0;
@@ -146,6 +146,7 @@ export function updateEnemies(
     }
 
     e.stateTimer++;
+    if (e.stateTimer % 8 === 0) e.animFrame = (e.animFrame + 1) % 4;
     const target = nearestPlayer(e, players);
     const cfg = ENEMY_CONFIGS[e.kind];
 
@@ -163,14 +164,19 @@ export function updateEnemies(
     if (target) {
       const dx = target.x - e.x;
       const dy = target.y - e.y;
-      if (e.kind !== 'HOUND_DRONE' && e.kind !== 'MINI_HALFTRACK') {
+      if (e.kind === 'SHIELD_TROOPER') {
+        // Shield Trooper commits to facing direction; turns every 45 frames when not mid-telegraph
+        if (e.stateTimer % 45 === 0 && e.telegraphFrames === 0) {
+          e.facing = dx >= 0 ? 1 : -1;
+        }
+      } else if (e.kind !== 'HOUND_DRONE' && e.kind !== 'MINI_HALFTRACK') {
         e.facing = dx >= 0 ? 1 : -1;
       }
 
-      // Movement policy per archetype
+      // Movement policy per archetype (respects patrolMinX / patrolMaxX where configured)
       switch (e.kind) {
         case 'RIFLEMAN': {
-          // Runs into medium range, stops to aim & fire
+          // Runs into medium range, stops to aim & fire, clamped to patrol range
           if (Math.abs(dx) > 135) {
             e.vx = e.facing * cfg.speed;
           } else if (Math.abs(dx) < 55) {
@@ -178,11 +184,17 @@ export function updateEnemies(
           } else {
             e.vx = 0;
           }
+          if ((e.vx < 0 && e.x <= e.patrolMinX) || (e.vx > 0 && e.x >= e.patrolMaxX)) {
+            e.vx = 0;
+          }
           break;
         }
         case 'SHIELD_TROOPER': {
-          // Advances steadily behind front riot shield
+          // Advances steadily behind front riot shield within patrol bounds
           e.vx = Math.abs(dx) > 48 ? e.facing * cfg.speed : 0;
+          if ((e.vx < 0 && e.x <= e.patrolMinX) || (e.vx > 0 && e.x >= e.patrolMaxX)) {
+            e.vx = 0;
+          }
           break;
         }
         case 'JETPACK_RAIDER': {
@@ -308,26 +320,28 @@ export function updateEnemies(
         fireEnemyWeapon(e, target, projectiles);
         e.attackCooldown = Math.round(cfg.attackCooldownFrames * diff.enemyFireRateMult);
       }
-    } else {
-      e.attackCooldown--;
-      if (e.attackCooldown <= 0 && activeAttackBudget < 4) {
-        e.telegraphFrames = cfg.telegraphFrames;
-        activeAttackBudget++;
+      } else {
+        e.attackCooldown--;
+        if (e.attackCooldown <= 0 && activeAttackBudget < 4) {
+          e.telegraphFrames = cfg.telegraphFrames;
+          activeAttackBudget++;
+        }
       }
     }
-
-    // Keep track of unused callback signature cleanly if dropped via hit elsewhere
-    void onDropLoot;
   }
-}
 
 function fireEnemyWeapon(
   e: EnemyEntity,
   target: PlayerEntity,
   projectiles: ObjectPool<ProjectileEntity>
 ): void {
-  const cx = e.x + e.width * 0.5;
-  const cy = e.y + e.height * 0.4;
+  const cx =
+    e.wallAttached === 'WALL_LEFT'
+      ? e.x + e.width - 2
+      : e.wallAttached === 'WALL_RIGHT'
+      ? e.x + 2
+      : e.x + e.width * 0.5;
+  const cy = e.wallAttached === 'CEILING' ? e.y + e.height - 3 : e.y + e.height * 0.4;
   const tx = target.x + target.width * 0.5;
   const ty = target.y + target.height * 0.5;
   const angle = Math.atan2(ty - cy, tx - cx);
@@ -469,56 +483,39 @@ export function renderEnemies(
       ctx.fillRect(sx + Math.round(e.width * 0.5) - 2, sy - 6, 4, 4);
     }
 
-    // Mini-bosses custom crisp procedural pixel chassis
+    // Mini-bosses rendered via palette-indexed pixel grids
     if (e.kind === 'MINI_HALFTRACK') {
-      ctx.fillStyle = flash ? '#FFFFFF' : '#334155';
-      ctx.fillRect(sx, sy + 6, 44, 14);
-      ctx.fillStyle = flash ? '#FFFFFF' : '#DC2626';
-      ctx.fillRect(sx + 6, sy + 2, 24, 8);
-      ctx.fillStyle = flash ? '#FFFFFF' : '#94A3B8';
-      ctx.fillRect(sx + (e.facing === 1 ? 26 : -4), sy + 4, 16, 4);
-      ctx.fillStyle = '#0F172A';
-      ctx.fillRect(sx + 2, sy + 18, 12, 8);
-      ctx.fillRect(sx + 16, sy + 18, 26, 8);
-      ctx.fillStyle = '#64748B';
-      ctx.fillRect(sx + 5, sy + 20, 6, 4);
-      ctx.fillRect(sx + 20, sy + 20, 18, 4);
+      spriteBank.drawCustomGrid(
+        ctx,
+        'MINI_HALFTRACK',
+        MINI_BOSS_GRIDS.MINI_HALFTRACK.rows,
+        MINI_BOSS_GRIDS.MINI_HALFTRACK.palette,
+        sx,
+        sy,
+        e.facing,
+        flash
+      );
       drawMiniHealthBar(ctx, sx, sy - 6, e.width, e.hp, e.maxHp);
       continue;
     }
 
     if (e.kind === 'MINI_GUNSHIP') {
-      ctx.fillStyle = flash ? '#FFFFFF' : '#1E293B';
-      ctx.fillRect(sx + 4, sy + 4, 38, 14);
-      ctx.fillStyle = flash ? '#FFFFFF' : '#DC2626';
-      ctx.fillRect(sx + 12, sy + 2, 22, 6);
-      ctx.fillStyle = flash ? '#FFFFFF' : '#38BDF8';
-      ctx.fillRect(sx + 8, sy + 8, 12, 6);
-      // Spinning rotor blades
-      const rotorW = e.stateTimer % 4 < 2 ? 44 : 20;
-      ctx.fillStyle = '#94A3B8';
-      ctx.fillRect(sx + 23 - rotorW / 2, sy - 2, rotorW, 2);
+      const frameKey = e.stateTimer % 4 < 2 ? 'MINI_GUNSHIP_A' : 'MINI_GUNSHIP_B';
+      const grid = MINI_BOSS_GRIDS[frameKey];
+      spriteBank.drawCustomGrid(ctx, frameKey, grid.rows, grid.palette, sx, sy, e.facing, flash);
       drawMiniHealthBar(ctx, sx, sy - 8, e.width, e.hp, e.maxHp);
       continue;
     }
 
     if (e.kind === 'MINI_WALKER') {
-      ctx.fillStyle = flash ? '#FFFFFF' : '#475569';
-      ctx.fillRect(sx + 6, sy, 22, 20);
-      ctx.fillStyle = flash ? '#FFFFFF' : '#EF4444';
-      ctx.fillRect(sx + 12, sy + 5, 10, 6);
-      ctx.fillStyle = flash ? '#FFFFFF' : '#94A3B8';
-      ctx.fillRect(sx + (e.facing === 1 ? 22 : 0), sy + 10, 12, 5);
-      // Legs
-      const step = Math.sin(e.stateTimer * 0.2) * 3;
-      ctx.fillStyle = '#1E293B';
-      ctx.fillRect(sx + 8, sy + 20, 6, 16 + step);
-      ctx.fillRect(sx + 20, sy + 20, 6, 16 - step);
+      const frameKey = e.animFrame % 2 === 0 ? 'MINI_WALKER_A' : 'MINI_WALKER_B';
+      const grid = MINI_BOSS_GRIDS[frameKey];
+      spriteBank.drawCustomGrid(ctx, frameKey, grid.rows, grid.palette, sx, sy, e.facing, flash);
       drawMiniHealthBar(ctx, sx, sy - 6, e.width, e.hp, e.maxHp);
       continue;
     }
 
-    spriteBank.drawEnemy(ctx, e.kind, sx, sy, e.facing, flash);
+    spriteBank.drawEnemy(ctx, e.kind, sx, sy, e.facing, flash, e.wallAttached);
 
     // Carrier drone glowing payload capsule
     if (e.kind === 'CARRIER_DRONE' && e.dropWeapon) {

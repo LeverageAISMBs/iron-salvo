@@ -151,7 +151,7 @@ export function spawnParticleBurst(
     pt.vx = Math.cos(angle) * spd;
     pt.vy = Math.sin(angle) * spd - (isDebris ? 1.2 : 0.3);
     pt.size = isDebris ? 2 + (i % 2) : 1 + (i % 2);
-    pt.color = colors[i % colors.length];
+    pt.color = colors[i % colors.length] ?? '#FFFFFF';
     pt.lifeFrames = Math.round(lifeFrames * (0.6 + Math.random() * 0.6));
     pt.maxLifeFrames = pt.lifeFrames;
     pt.gravity = isDebris ? 0.16 : 0.05;
@@ -226,7 +226,8 @@ export function updateProjectiles(
   stage: StageConfig,
   enemies: readonly EnemyEntity[],
   camX: number,
-  onExplode: (b: ProjectileEntity) => void
+  onExplode: (b: ProjectileEntity) => void,
+  onTileDestroyed?: (tx: number, ty: number) => void
 ): void {
   for (const b of pool.items) {
     if (!b.active) continue;
@@ -242,19 +243,34 @@ export function updateProjectiles(
       continue;
     }
 
-    // Homing micro-missiles
+    // Homing micro-missiles (reuse cached homingTargetUid while valid)
     if (b.kind === 'MISSILE') {
       let bestTarget: EnemyEntity | null = null;
-      let bestDist = 180 * 180;
-      for (const e of enemies) {
-        if (!e.active || e.dying) continue;
-        const dx = e.x + e.width * 0.5 - b.x;
-        const dy = e.y + e.height * 0.5 - b.y;
-        const d2 = dx * dx + dy * dy;
-        if (d2 < bestDist) {
-          bestDist = d2;
-          bestTarget = e;
+      if (b.homingTargetUid > 0) {
+        for (const e of enemies) {
+          if (e.active && !e.dying && e.uid === b.homingTargetUid) {
+            const dx = e.x + e.width * 0.5 - b.x;
+            const dy = e.y + e.height * 0.5 - b.y;
+            if (dx * dx + dy * dy <= 210 * 210) {
+              bestTarget = e;
+            }
+            break;
+          }
         }
+      }
+      if (!bestTarget) {
+        let bestDist = 180 * 180;
+        for (const e of enemies) {
+          if (!e.active || e.dying) continue;
+          const dx = e.x + e.width * 0.5 - b.x;
+          const dy = e.y + e.height * 0.5 - b.y;
+          const d2 = dx * dx + dy * dy;
+          if (d2 < bestDist) {
+            bestDist = d2;
+            bestTarget = e;
+          }
+        }
+        b.homingTargetUid = bestTarget ? bestTarget.uid : -1;
       }
       if (bestTarget) {
         const tx = bestTarget.x + bestTarget.width * 0.5;
@@ -280,9 +296,34 @@ export function updateProjectiles(
     // Tile collision check
     const tx = Math.floor(nextX / TILE_SIZE);
     const ty = Math.floor(nextY / TILE_SIZE);
-    const hitTile = isSolidTile(getTileAt(stage, tx, ty));
+    const rawTile = getTileAt(stage, tx, ty);
+    const hitTile = isSolidTile(rawTile);
 
-    if (hitTile && b.kind !== 'RAIL' && b.kind !== 'ARC') {
+    // Player fire breaks destructible crate tile (7)
+    if (
+      rawTile === 7 &&
+      (b.owner === 'P1' || b.owner === 'P2') &&
+      tx >= 0 &&
+      tx < stage.widthTiles &&
+      ty >= 0 &&
+      ty < stage.heightTiles
+    ) {
+      stage.tiles[ty * stage.widthTiles + tx] = 0;
+      onTileDestroyed?.(tx, ty);
+      if (b.kind === 'GRENADE') {
+        onExplode(b);
+        b.active = false;
+        continue;
+      }
+      if (b.kind !== 'RAIL' && b.kind !== 'ARC') {
+        if (b.pierceLeft > 0) {
+          b.pierceLeft--;
+        } else {
+          b.active = false;
+          continue;
+        }
+      }
+    } else if (hitTile && b.kind !== 'RAIL' && b.kind !== 'ARC') {
       if (b.kind === 'BUZZSAW' && b.bouncesLeft > 0) {
         b.bouncesLeft--;
         const prevTx = Math.floor(b.x / TILE_SIZE);
@@ -457,7 +498,7 @@ export function renderProjectilesAndEffects(
     } else if (b.kind === 'FLAME') {
       const sz = Math.max(2, Math.round(b.radius * 1.4));
       ctx.fillStyle = b.lifeFrames > 14 ? '#FEF08A' : b.lifeFrames > 7 ? '#F97316' : '#DC2626';
-      ctx.fillRect(sx - sz / 2, sy - sz / 2, sz, sz);
+      ctx.fillRect(Math.round(sx - sz / 2), Math.round(sy - sz / 2), sz, sz);
     } else if (b.kind === 'SHOCKWAVE') {
       ctx.fillStyle = '#F97316';
       ctx.fillRect(sx - 5, sy - 8, 10, 10);

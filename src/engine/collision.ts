@@ -40,11 +40,13 @@ export function segmentIntersectsRect(
   const q = [x1 - rect.x, rect.x + rect.width - x1, y1 - rect.y, rect.y + rect.height - y1];
 
   for (let i = 0; i < 4; i++) {
-    if (Math.abs(p[i]) < 1e-8) {
-      if (q[i] < 0) return false;
+    const pi = p[i] ?? 0;
+    const qi = q[i] ?? 0;
+    if (Math.abs(pi) < 1e-8) {
+      if (qi < 0) return false;
     } else {
-      const t = q[i] / p[i];
-      if (p[i] < 0) {
+      const t = qi / pi;
+      if (pi < 0) {
         if (t > t1) return false;
         if (t > t0) t0 = t;
       } else {
@@ -60,7 +62,7 @@ export function getTileAt(stage: StageConfig, tx: number, ty: number): TileKind 
   if (tx < 0 || tx >= stage.widthTiles) return 1;
   if (ty < 0) return 0;
   if (ty >= stage.heightTiles) return 0;
-  return stage.tiles[ty * stage.widthTiles + tx] as TileKind;
+  return (stage.tiles[ty * stage.widthTiles + tx] ?? 0) as TileKind;
 }
 
 export function isSolidTile(tile: TileKind): boolean {
@@ -129,28 +131,30 @@ export function resolveVerticalTileCollision(
 
   if (vy >= 0) {
     const bottomTile = Math.floor((nextY + height) / TILE_SIZE);
+    let landed = false;
+    let landedY = nextY;
     for (let tx = leftTile; tx <= rightTile; tx++) {
       const tile = getTileAt(stage, tx, bottomTile);
       if (tile === 5) {
         hitHazard = true;
       }
       if (isSolidTile(tile)) {
-        nextY = bottomTile * TILE_SIZE - height;
-        vy = 0;
-        onGround = true;
+        landed = true;
+        landedY = bottomTile * TILE_SIZE - height;
         if (tile === 3) conveyorPush = 0.65;
-        if (tile === 4) conveyorPush = -0.65;
-        break;
-      }
-      if (isPlatformTile(tile) && !dropThrough) {
+        else if (tile === 4) conveyorPush = -0.65;
+      } else if (!landed && isPlatformTile(tile) && !dropThrough) {
         const platTop = bottomTile * TILE_SIZE;
         if (prevBottom <= platTop + 4) {
-          nextY = platTop - height;
-          vy = 0;
-          onGround = true;
-          break;
+          landed = true;
+          landedY = platTop - height;
         }
       }
+    }
+    if (landed) {
+      nextY = landedY;
+      vy = 0;
+      onGround = true;
     }
   } else if (vy < 0) {
     const topTile = Math.floor(nextY / TILE_SIZE);

@@ -110,7 +110,7 @@ export function renderPickups(
       ctx.font = 'bold 8px monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(cfg.letter, sx + 7, sy + 7.5);
+      ctx.fillText(cfg.letter, sx + 7, sy + 7);
     } else if (p.kind === 'GRENADE') {
       ctx.fillStyle = '#0F172A';
       ctx.fillRect(sx + 2, sy + 1, 10, 12);

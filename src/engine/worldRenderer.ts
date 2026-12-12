@@ -1,6 +1,25 @@
 import { getTileAt } from './collision';
 import { INTERNAL_HEIGHT, INTERNAL_WIDTH, TILE_SIZE, type ParallaxLayerConfig, type SetPieceZone, type StageConfig } from '../types/level';
 
+const skyGradientCache = new WeakMap<CanvasRenderingContext2D, Map<string, CanvasGradient>>();
+
+function getCachedSkyGradient(ctx: CanvasRenderingContext2D, stage: StageConfig): CanvasGradient {
+  let stageMap = skyGradientCache.get(ctx);
+  if (!stageMap) {
+    stageMap = new Map<string, CanvasGradient>();
+    skyGradientCache.set(ctx, stageMap);
+  }
+  const key = `${stage.id}|${stage.palette.skyTop}|${stage.palette.skyBottom}`;
+  let grad = stageMap.get(key);
+  if (!grad) {
+    grad = ctx.createLinearGradient(0, 0, 0, INTERNAL_HEIGHT);
+    grad.addColorStop(0, stage.palette.skyTop);
+    grad.addColorStop(1, stage.palette.skyBottom);
+    stageMap.set(key, grad);
+  }
+  return grad;
+}
+
 export function renderStageBackground(
   ctx: CanvasRenderingContext2D,
   stage: StageConfig,
@@ -9,16 +28,16 @@ export function renderStageBackground(
   tick: number,
   escapeCollapseY: number | null
 ): void {
-  // Sky gradient
-  const grad = ctx.createLinearGradient(0, 0, 0, INTERNAL_HEIGHT);
-  grad.addColorStop(0, stage.palette.skyTop);
-  grad.addColorStop(1, stage.palette.skyBottom);
-  ctx.fillStyle = grad;
+  // Cached sky gradient (zero per-frame gradient allocation)
+  ctx.fillStyle = getCachedSkyGradient(ctx, stage);
   ctx.fillRect(0, 0, INTERNAL_WIDTH, INTERNAL_HEIGHT);
 
   // 3 Parallax layers
   for (let i = 0; i < stage.parallax.length; i++) {
-    renderParallaxLayer(ctx, stage.parallax[i], camX, camY, tick, i);
+    const layer = stage.parallax[i];
+    if (layer) {
+      renderParallaxLayer(ctx, layer, camX, camY, tick, i);
+    }
   }
 
   // Background Set Pieces (Waterfalls, Fortress Gate, Escape Beacon)
@@ -196,8 +215,8 @@ function renderSetPieceBack(
     ctx.fillRect(x0, 0, w, INTERNAL_HEIGHT);
     ctx.fillStyle = '#7DD3FC';
     for (let i = 0; i < 6; i++) {
-      const px = x0 + ((i * 89 + tick) % w);
-      const py = INTERNAL_HEIGHT - ((tick * 1.5 + i * 37) % INTERNAL_HEIGHT);
+      const px = Math.round(x0 + ((i * 89 + tick) % w));
+      const py = Math.round(INTERNAL_HEIGHT - ((tick * 1.5 + i * 37) % INTERNAL_HEIGHT));
       ctx.fillRect(px, py, 2, 2);
     }
   } else if (sp.kind === 'ESCAPE_SHAFT' && escapeCollapseY !== null) {
@@ -208,8 +227,9 @@ function renderSetPieceBack(
     ctx.fillStyle = '#FEF08A';
     ctx.fillRect(0, fy, INTERNAL_WIDTH, 4);
     // Shuttle hatch beacon at top of rope
+    const shuttleX = sp.shuttleX ?? 3424;
     ctx.fillStyle = '#22C55E';
-    ctx.fillRect(Math.round(3424 - camX), Math.round(28 - camY), 24, 10);
+    ctx.fillRect(Math.round(shuttleX - camX), Math.round(28 - camY), 24, 10);
   }
 }
 
@@ -249,6 +269,8 @@ export function renderStageTilesAndForeground(
         ctx.fillRect(sx, sy, TILE_SIZE, 6);
         ctx.fillStyle = stage.palette.platformTop;
         ctx.fillRect(sx, sy, TILE_SIZE, 3);
+        ctx.fillStyle = stage.palette.accent;
+        ctx.fillRect(sx, sy + 2, TILE_SIZE, 1);
         ctx.fillStyle = '#090D16';
         ctx.fillRect(sx + 4, sy + 3, 2, 3);
         ctx.fillRect(sx + 11, sy + 3, 2, 3);
@@ -272,6 +294,17 @@ export function renderStageTilesAndForeground(
         ctx.fillStyle = '#FEF08A';
         ctx.fillRect(sx + 6, sy + 4, 4, 2);
         ctx.fillRect(sx + 6, sy + 12, 4, 2);
+      } else if (tile === 7) {
+        // Destructible supply crate / barricade
+        ctx.fillStyle = '#78350F';
+        ctx.fillRect(sx, sy, TILE_SIZE, TILE_SIZE);
+        ctx.fillStyle = '#D97706';
+        ctx.fillRect(sx + 1, sy + 1, TILE_SIZE - 2, TILE_SIZE - 2);
+        ctx.fillStyle = '#92400E';
+        ctx.fillRect(sx + 3, sy + 3, TILE_SIZE - 6, TILE_SIZE - 6);
+        ctx.fillStyle = stage.palette.accent;
+        ctx.fillRect(sx + 2, sy + 7, TILE_SIZE - 4, 2);
+        ctx.fillRect(sx + 7, sy + 2, 2, TILE_SIZE - 4);
       }
     }
   }
@@ -329,8 +362,8 @@ export function renderStageTilesAndForeground(
         : '#7DD3FC';
 
     for (let i = 0; i < 24; i++) {
-      const wx = ((i * 53 + tick * (stage.weather === 'RAIN' ? -2 : 1)) % INTERNAL_WIDTH + INTERNAL_WIDTH) % INTERNAL_WIDTH;
-      const wy = ((i * 37 + tick * (stage.weather === 'RAIN' ? 5 : 1.5)) % INTERNAL_HEIGHT + INTERNAL_HEIGHT) % INTERNAL_HEIGHT;
+      const wx = Math.round(((i * 53 + tick * (stage.weather === 'RAIN' ? -2 : 1)) % INTERNAL_WIDTH + INTERNAL_WIDTH) % INTERNAL_WIDTH);
+      const wy = Math.round(((i * 37 + tick * (stage.weather === 'RAIN' ? 5 : 1.5)) % INTERNAL_HEIGHT + INTERNAL_HEIGHT) % INTERNAL_HEIGHT);
       if (stage.weather === 'RAIN') {
         ctx.fillRect(wx, wy, 1, 5);
       } else {

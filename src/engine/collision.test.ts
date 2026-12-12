@@ -51,6 +51,7 @@ function makeFlatStage(): StageConfig {
     bossId: 'VOSS',
     bossArenaX: 100,
     bossFloorY: 80,
+    spawnY: 48,
     gravityScale: 1,
     weather: 'NONE',
     musicTheme: 'JUNGLE',
@@ -100,3 +101,23 @@ test('tilemap collision handles solid walls and one-way drop-through platforms',
   assert.equal(wall.hitWall, true);
   assert.equal(wall.x, 98);
 });
+
+test('adjacent hazard tile is never masked by solid ground tile, and tile 7 crate is solid', () => {
+  const stage = makeFlatStage();
+  // Place hazard (5) at x=2, y=5 next to solid tile (1) at x=1, y=5
+  stage.tiles[5 * stage.widthTiles + 2] = 5;
+  // Player feet (with 2px horizontal inset) span tile x=1 (solid) and tile x=2 (hazard)
+  const res = resolveVerticalTileCollision(stage, 22, 58, 12, 22, 2, false);
+  assert.equal(res.onGround, true);
+  assert.equal(res.hitHazard, true);
+
+  // Conveyor tile (3) pushes right, destructible crate (7) blocks horizontal movement
+  stage.tiles[5 * stage.widthTiles + 3] = 3;
+  const conv = resolveVerticalTileCollision(stage, 48, 58, 12, 22, 2, false);
+  assert.ok(conv.conveyorPush > 0);
+
+  stage.tiles[4 * stage.widthTiles + 4] = 7;
+  const crateWall = resolveHorizontalTileCollision(stage, 50, 60, 12, 18, 4);
+  assert.equal(crateWall.hitWall, true);
+});
+

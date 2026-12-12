@@ -4,9 +4,11 @@ import {
   applyWeaponPickup,
   calculateKillScore,
   computeStageTally,
+  DEFAULT_HIGH_SCORES,
   getComboMultiplier,
   getGrenadeBlastRadius,
   getWeaponDamage,
+  parseHighScores,
   qualifiesForHighScore,
   sanitizeInitials,
   sortAndTrimHighScores,
@@ -35,25 +37,25 @@ test('weapon pickup adds slots up to 2 specials and levels up duplicates to Lv3'
   assert.equal(r1.leveledUp, false);
 
   const r2 = applyWeaponPickup(r1.slots, r1.activeIndex, 'HELLFAN');
-  assert.equal(r2.slots[1].level, 2);
+  assert.equal(r2.slots[1]?.level, 2);
   assert.equal(r2.leveledUp, true);
 
   const r3 = applyWeaponPickup(r2.slots, r2.activeIndex, 'HELLFAN');
-  assert.equal(r3.slots[1].level, 3);
+  assert.equal(r3.slots[1]?.level, 3);
   assert.equal(r3.leveledUp, true);
 
   const r4 = applyWeaponPickup(r3.slots, r3.activeIndex, 'HELLFAN');
-  assert.equal(r4.slots[1].level, 3);
+  assert.equal(r4.slots[1]?.level, 3);
   assert.equal(r4.leveledUp, false);
 
   const r5 = applyWeaponPickup(r4.slots, r4.activeIndex, 'ARC_LANCE');
   assert.equal(r5.slots.length, 3);
-  assert.equal(r5.slots[2].id, 'ARC_LANCE');
+  assert.equal(r5.slots[2]?.id, 'ARC_LANCE');
 
   // Picking a 4th weapon replaces the active special slot, preserving WARDOG at index 0
   const r6 = applyWeaponPickup(r5.slots, 2, 'BUZZSAW');
-  assert.equal(r6.slots[0].id, 'WARDOG');
-  assert.equal(r6.slots[2].id, 'BUZZSAW');
+  assert.equal(r6.slots[0]?.id, 'WARDOG');
+  assert.equal(r6.slots[2]?.id, 'BUZZSAW');
 });
 
 test('Rook grenade blast radius passive gives +50% radius over Vega', () => {
@@ -95,8 +97,32 @@ test('high score sorting, qualification, and initials sanitization', () => {
     date: '2026-01-01',
   }));
   const sorted = sortAndTrimHighScores(list);
-  assert.equal(sorted[0].score, 8000);
-  assert.equal(sorted[7].score, 1000);
+  assert.equal(sorted[0]?.score, 8000);
+  assert.equal(sorted[7]?.score, 1000);
   assert.equal(qualifiesForHighScore(1500, sorted), true);
   assert.equal(qualifiesForHighScore(500, sorted), false);
 });
+
+test('parseHighScores rejects corrupt data and normalizes mixed valid entries', () => {
+  assert.deepEqual(parseHighScores('corrupt'), [...DEFAULT_HIGH_SCORES]);
+  assert.deepEqual(parseHighScores([]), [...DEFAULT_HIGH_SCORES]);
+
+  const parsed = parseHighScores([
+    null,
+    { initials: 'ab', score: Number.NaN },
+    { initials: 'x!9', score: 12345.6, hero: 'UNKNOWN', difficulty: 'NOPE', stage: 99, date: 42 },
+    { initials: 'vg', score: 50000, hero: 'VEGA', difficulty: 'HARD', stage: 4, date: '2026-05-01T12:00:00Z' },
+  ]);
+
+  assert.equal(parsed.length, 2);
+  assert.equal(parsed[0]?.initials, 'VGA');
+  assert.equal(parsed[0]?.score, 50000);
+  assert.equal(parsed[0]?.hero, 'VEGA');
+  assert.equal(parsed[0]?.difficulty, 'HARD');
+  assert.equal(parsed[0]?.date, '2026-05-01');
+  assert.equal(parsed[1]?.initials, 'X9A');
+  assert.equal(parsed[1]?.hero, 'ROOK');
+  assert.equal(parsed[1]?.difficulty, 'ARCADE');
+  assert.equal(parsed[1]?.stage, 5);
+});
+

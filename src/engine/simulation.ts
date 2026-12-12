@@ -1,5 +1,7 @@
+import { CONTROL_LAYOUTS } from '../data/controls';
+import { BOSS_CONFIGS } from '../data/enemies';
 import { createStages, randomPickupWeapon } from '../data/levels';
-import { getWeaponStat, WEAPON_CONFIGS } from '../data/weapons';
+import { WEAPON_CONFIGS } from '../data/weapons';
 import { audioEngine } from './audio';
 import { Camera } from './camera';
 import { aabbOverlap, circleRectOverlap, segmentIntersectsRect } from './collision';
@@ -9,14 +11,15 @@ import {
   applyWeaponPickup,
   calculateKillScore,
   computeStageTally,
+  DEFAULT_HIGH_SCORES,
   DIFFICULTY_MODIFIERS,
   getComboMultiplier,
   HIGH_SCORES_STORAGE_KEY,
+  parseHighScores,
   qualifiesForHighScore,
-  DEFAULT_HIGH_SCORES,
 } from './rules';
 import { renderStageBackground, renderStageTilesAndForeground } from './worldRenderer';
-import { createBoss, renderBoss, updateBoss } from '../entities/bosses';
+import { createBoss, getBossPartRect, renderBoss, updateBoss } from '../entities/bosses';
 import { makeEmptyEnemy, renderEnemies, spawnEnemy, updateEnemies } from '../entities/enemies';
 import { makeEmptyPickup, renderPickups, spawnPickup, updatePickups } from '../entities/pickups';
 import { createPlayer, renderPlayer, updatePlayer } from '../entities/player';
@@ -33,6 +36,7 @@ import {
 } from '../entities/projectiles';
 import type {
   BossEntity,
+  BossPart,
   EnemyEntity,
   FirePatchEntity,
   FloatingTextEntity,
@@ -51,7 +55,7 @@ import type {
   PlayerInputState,
   StageTally,
 } from '../types/game';
-import { INTERNAL_HEIGHT, INTERNAL_WIDTH, TILE_SIZE, type StageConfig } from '../types/level';
+import { INTERNAL_WIDTH, TILE_SIZE, type StageConfig } from '../types/level';
 import { renderCanvasHud } from '../ui/CanvasHud';
 
 interface AvalancheRock {
@@ -112,6 +116,68 @@ export class GameSimulation {
   private lastHudPushTick = -1;
   private onHudChange: (hud: HudSnapshot) => void;
   private cachedHighScores: HighScoreEntry[] = [...DEFAULT_HIGH_SCORES];
+  public campaignRunId = 1;
+
+  // Reusable canvas HUD cache to avoid 60Hz heap allocations inside render()
+  private canvasHudCache: HudSnapshot = {
+    screen: 'TITLE',
+    campaignRunId: 1,
+    playerCount: 1,
+    stageIndex: 1,
+    stageName: '',
+    credits: 3,
+    continueTimer: 9,
+    p1: {
+      active: true,
+      hero: 'ROOK',
+      lives: 3,
+      score: 0,
+      combo: 0,
+      comboTimer: 0,
+      grenades: 4,
+      weapons: [
+        { id: 'WARDOG', level: 1 },
+        { id: 'WARDOG', level: 1 },
+        { id: 'WARDOG', level: 1 },
+      ],
+      activeWeaponIndex: 0,
+      chargeRatio: 0,
+      dead: false,
+    },
+    p2: {
+      active: false,
+      hero: 'VEGA',
+      lives: 3,
+      score: 0,
+      combo: 0,
+      comboTimer: 0,
+      grenades: 4,
+      weapons: [
+        { id: 'WARDOG', level: 1 },
+        { id: 'WARDOG', level: 1 },
+        { id: 'WARDOG', level: 1 },
+      ],
+      activeWeaponIndex: 0,
+      chargeRatio: 0,
+      dead: false,
+    },
+    boss: {
+      name: '',
+      title: '',
+      hp: 0,
+      maxHp: 1,
+      phase: 1,
+      partsAlive: 0,
+      partsTotal: 0,
+    },
+    announcerText: '',
+    announcerSubtext: '',
+    announcerTimer: 0,
+    attractMode: false,
+    tally: null,
+    finalScore: 0,
+    qualifiesHighScore: false,
+  };
 
   constructor(
     private readonly input: InputManager,
@@ -124,13 +190,22 @@ export class GameSimulation {
     this.initAttractPreview(false);
   }
 
+  public destroy(): void {
+    audioEngine.stopMusic();
+    this.enemies.clear();
+    this.projectiles.clear();
+    this.particles.clear();
+    this.firePatches.clear();
+    this.pickups.clear();
+    this.floatingTexts.clear();
+  }
+
   public refreshCachedHighScores(): void {
     try {
-      const raw = localStorage.getItem(HIGH_SCORES_STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as HighScoreEntry[];
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          this.cachedHighScores = parsed;
+      if (typeof localStorage !== 'undefined') {
+        const raw = localStorage.getItem(HIGH_SCORES_STORAGE_KEY);
+        if (raw) {
+          this.cachedHighScores = parseHighScores(JSON.parse(raw));
           return;
         }
       }
@@ -157,6 +232,7 @@ export class GameSimulation {
     p2Hero: HeroId,
     startStageIndex = 0
   ): void {
+    this.campaignRunId++;
     this.attractMode = false;
     this.playerCount = playerCount;
     this.p1Hero = p1Hero;
@@ -165,22 +241,27 @@ export class GameSimulation {
     this.stages = createStages();
     this.stageIndex = startStageIndex;
 
+    const stage = this.stages[startStageIndex];
+    const startY = stage?.spawnY ?? 136;
     const lives = DIFFICULTY_MODIFIERS[this.settings.difficulty].startingLives;
-    const p1 = createPlayer(1, p1Hero, lives, 40, 120);
-    const p2 = createPlayer(2, p2Hero, lives, 24, 120);
+    const p1 = createPlayer(1, p1Hero, lives, 40, startY);
+    const p2 = createPlayer(2, p2Hero, lives, 24, startY);
     p2.active = playerCount === 2;
     this.players = [p1, p2];
 
     this.setupStage(startStageIndex, false);
     this.screen = 'STAGE_INTRO';
     this.introTimer = 95;
-    this.showAnnouncer(`STAGE ${startStageIndex + 1} — GO!`, this.stages[startStageIndex].name, 95);
-    audioEngine.startMusic(this.stages[startStageIndex].musicTheme);
+    if (stage) {
+      this.showAnnouncer(`STAGE ${startStageIndex + 1} — GO!`, stage.name, 95);
+      audioEngine.startMusic(stage.musicTheme);
+    }
     this.pushHud(true);
   }
 
   private setupStage(index: number, isAttract: boolean): void {
     const stage = this.stages[index];
+    if (!stage) return;
     this.camera.reset(stage);
     this.enemies.clear();
     this.projectiles.clear();
@@ -198,7 +279,7 @@ export class GameSimulation {
     this.escapeActive = false;
     this.escapeCollapseY = null;
 
-    const startY = stage.id === 3 || stage.id === 5 ? 230 : 136;
+    const startY = stage.spawnY;
     if (isAttract || this.players.length === 0) {
       const p1 = createPlayer(1, this.p1Hero, 3, 44, startY);
       const p2 = createPlayer(2, this.p2Hero, 3, 28, startY);
@@ -207,6 +288,11 @@ export class GameSimulation {
     } else {
       for (let i = 0; i < this.players.length; i++) {
         const pl = this.players[i];
+        if (!pl || !pl.active) continue;
+        if (pl.lives <= 0) {
+          pl.dead = true;
+          continue;
+        }
         pl.x = i === 0 ? 44 : 26;
         pl.y = startY;
         pl.vx = 0;
@@ -231,12 +317,14 @@ export class GameSimulation {
 
   public setScreen(screen: GameScreenState): void {
     this.screen = screen;
+    if (screen !== 'PLAYING' && screen !== 'STAGE_INTRO') {
+      this.attractMode = false;
+    }
     if (screen === 'PAUSED') {
       audioEngine.setMusicPaused(true);
     } else if (screen === 'PLAYING') {
       audioEngine.setMusicPaused(false);
     } else if (screen === 'TITLE') {
-      this.attractMode = false;
       audioEngine.startMusic('TITLE');
     }
     this.pushHud(true);
@@ -245,9 +333,12 @@ export class GameSimulation {
   public continueGame(): void {
     if (this.credits <= 0) return;
     this.credits--;
+    const stage = this.stages[this.stageIndex];
+    const floorY = stage?.bossFloorY ?? 176;
     const lives = DIFFICULTY_MODIFIERS[this.settings.difficulty].startingLives;
     for (let i = 0; i < this.players.length; i++) {
       const p = this.players[i];
+      if (!p) continue;
       if (i === 0 || this.playerCount === 2) {
         p.active = true;
         p.dead = false;
@@ -256,7 +347,7 @@ export class GameSimulation {
         p.grenades = 4;
         p.invulnFrames = 150;
         p.x = this.camera.x + 48 + i * 16;
-        p.y = Math.max(32, this.stages[this.stageIndex].bossFloorY - 88);
+        p.y = Math.max(32, floorY - 88);
       }
     }
     this.screen = 'PLAYING';
@@ -277,8 +368,11 @@ export class GameSimulation {
     this.setupStage(this.stageIndex, false);
     this.screen = 'STAGE_INTRO';
     this.introTimer = 95;
-    this.showAnnouncer(`STAGE ${this.stageIndex + 1} — GO!`, this.stages[this.stageIndex].name, 95);
-    audioEngine.startMusic(this.stages[this.stageIndex].musicTheme);
+    const nextStage = this.stages[this.stageIndex];
+    if (nextStage) {
+      this.showAnnouncer(`STAGE ${this.stageIndex + 1} — GO!`, nextStage.name, 95);
+      audioEngine.startMusic(nextStage.musicTheme);
+    }
     this.pushHud(true);
   }
 
@@ -313,7 +407,12 @@ export class GameSimulation {
     if (this.attractMode) {
       // Pan/play attract demo; any key or start returns to Title menu
       const p1In = this.input.getP1();
-      if (p1In.startJustPressed || p1In.shootJustPressed || p1In.jumpJustPressed) {
+      if (
+        p1In.startJustPressed ||
+        p1In.shootJustPressed ||
+        p1In.jumpJustPressed ||
+        p1In.grenadeJustPressed
+      ) {
         this.initAttractPreview(false);
         return;
       }
@@ -369,26 +468,29 @@ export class GameSimulation {
 
     this.stageFrames++;
     const stage = this.stages[this.stageIndex];
+    if (!stage) return;
     const p1In = this.attractMode ? this.getAttractInput() : this.input.getP1();
     const p2In = this.input.getP2();
 
     // Local 2-player drop-in mid-game!
-    if (!this.attractMode && this.players[1] && !this.players[1].active && p2In.startJustPressed) {
+    const p1Ref = this.players[0];
+    const p2Ref = this.players[1];
+    if (!this.attractMode && p2Ref && !p2Ref.active && p2In.startJustPressed && p1Ref) {
       this.playerCount = 2;
-      const p2 = this.players[1];
-      p2.active = true;
-      p2.dead = false;
-      p2.lives = DIFFICULTY_MODIFIERS[this.settings.difficulty].startingLives;
-      p2.x = this.camera.x + 48;
-      p2.y = Math.max(24, this.players[0].y - 32);
-      p2.invulnFrames = 130;
+      p2Ref.active = true;
+      p2Ref.dead = false;
+      p2Ref.lives = DIFFICULTY_MODIFIERS[this.settings.difficulty].startingLives;
+      p2Ref.x = this.camera.x + 48;
+      p2Ref.y = Math.max(24, p1Ref.y - 32);
+      p2Ref.invulnFrames = 130;
       this.showAnnouncer('PLAYER 2 JOINED!', 'CO-OP ENGAGED', 75);
       audioEngine.playPickup(true);
       this.pushHud(true);
     }
 
     // Determine motorbike chase zone in Stage 4
-    const leadPlayer = this.players.find((pl) => pl.active && !pl.dead) ?? this.players[0];
+    const leadPlayer = this.players.find((pl) => pl.active && !pl.dead) ?? p1Ref;
+    if (!leadPlayer) return;
     let isBikeMode = false;
     for (const sp of stage.setPieces) {
       if (sp.kind === 'MOTORBIKE_CHASE' && leadPlayer.x >= sp.xStart && leadPlayer.x <= sp.xEnd) {
@@ -397,9 +499,16 @@ export class GameSimulation {
       }
     }
 
+    const safeRespawnY =
+      this.escapeActive && this.escapeCollapseY !== null
+        ? Math.max(40, Math.min(stage.bossFloorY - 96, this.escapeCollapseY - 48))
+        : undefined;
+    const bossDefeatedVictory = Boolean(this.boss?.defeated && !this.escapeActive);
+
     // Update players
     for (let i = 0; i < this.players.length; i++) {
       const pl = this.players[i];
+      if (!pl) continue;
       const plInput = i === 0 ? p1In : p2In;
       updatePlayer(
         pl,
@@ -411,7 +520,9 @@ export class GameSimulation {
         this.projectiles,
         this.particles,
         (amt) => this.camera.addShake(amt),
-        (deadPlayer) => this.handlePlayerHit(deadPlayer)
+        (deadPlayer) => this.handlePlayerHit(deadPlayer),
+        safeRespawnY,
+        bossDefeatedVictory
       );
     }
 
@@ -438,12 +549,14 @@ export class GameSimulation {
     // Update camera
     const activeAlive = this.players.filter((pl) => pl.active && !pl.dead);
     const maxPlayerX = activeAlive.reduce((m, pl) => Math.max(m, pl.x), this.camera.x);
-    const avgPlayerY =
+    const targetPlayerY =
       activeAlive.length > 0
-        ? activeAlive.reduce((s, pl) => s + pl.y, 0) / activeAlive.length
+        ? this.escapeActive
+          ? activeAlive.reduce((minY, pl) => Math.min(minY, pl.y), Infinity)
+          : activeAlive.reduce((s, pl) => s + pl.y, 0) / activeAlive.length
         : leadPlayer.y;
 
-    this.camera.update(stage, maxPlayerX, avgPlayerY, isBikeMode, stage.autoScrollSpeed ?? 1.5);
+    this.camera.update(stage, maxPlayerX, targetPlayerY, isBikeMode, stage.autoScrollSpeed ?? 1.5);
 
     // Loop attract mode before boss
     if (this.attractMode && this.camera.x > 1100) {
@@ -490,8 +603,7 @@ export class GameSimulation {
       this.projectiles,
       this.particles,
       this.camera.x,
-      this.settings.difficulty,
-      () => {}
+      this.settings.difficulty
     );
 
     if (this.boss && this.boss.active) {
@@ -511,10 +623,13 @@ export class GameSimulation {
     if (this.escapeActive && this.escapeCollapseY !== null) {
       this.escapeCollapseY -= 0.42;
       this.camera.addShake(0.08);
+      const escapeZone = stage.setPieces.find((sp) => sp.kind === 'ESCAPE_SHAFT');
+      const shuttleCenterX = (escapeZone?.shuttleX ?? 3424) + 12;
       for (const pl of this.players) {
         if (!pl.active || pl.dead) continue;
-        // Reached escape shuttle at top of shaft (y <= 56)!
-        if (pl.y <= 56) {
+        // Reached escape shuttle hatch at top of shaft!
+        const playerCenterX = pl.x + pl.width * 0.5;
+        if (pl.y <= 56 && Math.abs(playerCenterX - shuttleCenterX) <= 36) {
           this.escapeActive = false;
           this.completeStage();
           return;
@@ -533,7 +648,8 @@ export class GameSimulation {
       stage,
       this.enemies.items,
       this.camera.x,
-      (b) => this.handleExplosiveDetonation(b)
+      (b) => this.handleExplosiveDetonation(b),
+      (tx, ty) => this.handleTileDestroyed(tx, ty)
     );
     updateParticles(this.particles, this.firePatches, this.floatingTexts, stage);
     updatePickups(this.pickups, stage, this.players, (pl, pk) => this.handlePickupCollect(pl, pk));
@@ -624,12 +740,15 @@ export class GameSimulation {
   }
 
   private resolveCombatCollisions(): void {
+    const BOSS_CORE_UID = -1;
+
     // Player bullets vs Enemies & Bosses
     for (const b of this.projectiles.items) {
       if (!b.active) continue;
 
       if (b.owner === 'P1' || b.owner === 'P2') {
         const shooter = b.owner === 'P1' ? this.players[0] : this.players[1];
+        if (!shooter) continue;
 
         // Vs Enemies
         for (const e of this.enemies.items) {
@@ -653,11 +772,15 @@ export class GameSimulation {
 
           if (!hit) continue;
 
-          // Shield Trooper blocks frontal bullets! (must be hit from behind, above, or explosive/rail)
+          // Shield Trooper blocks frontal bullets! (must be hit from behind, above, downward angle, or explosive/rail)
           const bulletFromFront =
             (e.facing === 1 && b.vx < 0) || (e.facing === -1 && b.vx > 0);
           const bypassesShield =
-            b.kind === 'RAIL' || b.kind === 'ARC' || b.kind === 'GRENADE' || b.y < e.y + 4;
+            b.kind === 'RAIL' ||
+            b.kind === 'ARC' ||
+            b.kind === 'GRENADE' ||
+            b.vy > 0.3 ||
+            b.y < e.y + 7;
           if (e.shieldFront && bulletFromFront && !bypassesShield) {
             b.active = false;
             spawnParticleBurst(this.particles, b.x, b.y, 4, ['#94A3B8', '#FFFFFF'], 1.6, 10, false);
@@ -667,17 +790,18 @@ export class GameSimulation {
 
           b.hitUids.push(e.uid);
           shooter.shotsHit++;
-          this.damageEnemy(e, b.damage, shooter);
-
-          // Arc Lance lightning chain!
-          if (b.kind === 'ARC' && b.chainCount > 0) {
-            this.triggerArcChain(e, b.chainCount, b.damage * 0.75, shooter, b.hitUids);
-          }
 
           if (b.kind === 'GRENADE') {
             this.handleExplosiveDetonation(b);
             b.active = false;
             break;
+          }
+
+          this.damageEnemy(e, b.damage, shooter);
+
+          // Arc Lance lightning chain!
+          if (b.kind === 'ARC' && b.chainCount > 0) {
+            this.triggerArcChain(e, b.chainCount, b.damage * 0.75, shooter, b.hitUids);
           }
 
           if (b.pierceLeft > 0) {
@@ -688,20 +812,19 @@ export class GameSimulation {
           }
         }
 
-        // Vs Boss & Destructible Parts
+        // Vs Boss & Destructible Parts (with per-target hitUids deduplication for piercing shots!)
         if (b.active && this.boss && this.boss.active && !this.boss.defeated && this.boss.invulnFrames === 0) {
           const boss = this.boss;
           let hitBoss = false;
 
           // Check destructible parts first
-          for (const part of boss.parts) {
-            if (part.destroyed) continue;
-            const partRect = {
-              x: boss.x + part.offsetX,
-              y: boss.y + part.offsetY,
-              width: part.width,
-              height: part.height,
-            };
+          for (let partIdx = 0; partIdx < boss.parts.length; partIdx++) {
+            const part = boss.parts[partIdx];
+            if (!part || part.destroyed) continue;
+            const partUid = -100 - partIdx;
+            if (b.hitUids.includes(partUid)) continue;
+
+            const partRect = getBossPartRect(boss, part);
             const hitPart =
               b.kind === 'RAIL' || b.kind === 'ARC'
                 ? segmentIntersectsRect(b.prevX, b.prevY, b.x, b.y, partRect)
@@ -709,38 +832,16 @@ export class GameSimulation {
 
             if (hitPart) {
               hitBoss = true;
+              b.hitUids.push(partUid);
               shooter.shotsHit++;
-              part.hp -= b.damage;
-              part.hitFlashFrames = 4;
-              boss.hp -= b.damage * 0.65;
-              boss.hitFlashFrames = 3;
-              audioEngine.playHit();
-
-              if (part.hp <= 0) {
-                part.destroyed = true;
-                part.hp = 0;
-                this.hitStopFrames = 3;
-                this.camera.addShake(0.45);
-                audioEngine.playExplosion(true);
-                spawnParticleBurst(
-                  this.particles,
-                  partRect.x + partRect.width * 0.5,
-                  partRect.y + partRect.height * 0.5,
-                  18,
-                  ['#F97316', '#FEF08A', '#FFFFFF'],
-                  2.8,
-                  26,
-                  true
-                );
-                const pts = calculateKillScore(part.scoreValue, shooter.combo, this.settings.difficulty);
-                shooter.score += pts;
-                spawnFloatingText(this.floatingTexts, partRect.x, partRect.y, `${part.name} +${pts}`, '#38BDF8');
+              if (b.kind !== 'GRENADE') {
+                this.damageBossPart(boss, part, partRect, b.damage, shooter);
               }
               break;
             }
           }
 
-          if (!hitBoss) {
+          if (!hitBoss && !b.hitUids.includes(BOSS_CORE_UID)) {
             const bossRect = { x: boss.x, y: boss.y, width: boss.width, height: boss.height };
             const hitCore =
               b.kind === 'RAIL' || b.kind === 'ARC'
@@ -749,11 +850,11 @@ export class GameSimulation {
 
             if (hitCore) {
               hitBoss = true;
+              b.hitUids.push(BOSS_CORE_UID);
               shooter.shotsHit++;
-              boss.hp -= b.damage;
-              boss.hitFlashFrames = 3;
-              audioEngine.playHit();
-              spawnParticleBurst(this.particles, b.x, b.y, 4, [b.color, '#FFFFFF'], 1.4, 10, false);
+              if (b.kind !== 'GRENADE') {
+                this.damageBossCore(boss, b.damage, b.x, b.y, b.color);
+              }
             }
           }
 
@@ -768,14 +869,7 @@ export class GameSimulation {
             }
 
             if (boss.hp <= 0 && !boss.defeated) {
-              boss.hp = 0;
-              boss.defeated = true;
-              boss.defeatTimer = 95;
-              this.hitStopFrames = 4;
-              this.camera.addShake(0.7);
-              const pts = calculateKillScore(5000, shooter.combo, this.settings.difficulty);
-              shooter.score += pts;
-              spawnFloatingText(this.floatingTexts, boss.x + boss.width * 0.5, boss.y, `+${pts}`, '#FACC15');
+              this.triggerBossDefeat(boss, shooter);
             }
           }
         }
@@ -806,6 +900,7 @@ export class GameSimulation {
     for (const fp of this.firePatches.items) {
       if (!fp.active || fp.owner === 'ENEMY' || fp.damageTick % 12 !== 0) continue;
       const shooter = fp.owner === 'P1' ? this.players[0] : this.players[1];
+      if (!shooter) continue;
       for (const e of this.enemies.items) {
         if (!e.active || e.dying) continue;
         if (aabbOverlap(fp, { x: e.x, y: e.y, width: e.width, height: e.height })) {
@@ -825,6 +920,80 @@ export class GameSimulation {
           break;
         }
       }
+    }
+  }
+
+  private damageBossPart(
+    boss: BossEntity,
+    part: BossPart,
+    partRect: { x: number; y: number; width: number; height: number },
+    damage: number,
+    shooter: PlayerEntity
+  ): void {
+    part.hp -= damage;
+    part.hitFlashFrames = 4;
+    boss.hp -= damage * 0.65;
+    boss.hitFlashFrames = 3;
+    audioEngine.playHit();
+
+    if (part.hp <= 0) {
+      part.destroyed = true;
+      part.hp = 0;
+      this.hitStopFrames = 3;
+      this.camera.addShake(0.45);
+      audioEngine.playExplosion(true);
+      spawnParticleBurst(
+        this.particles,
+        partRect.x + partRect.width * 0.5,
+        partRect.y + partRect.height * 0.5,
+        18,
+        ['#F97316', '#FEF08A', '#FFFFFF'],
+        2.8,
+        26,
+        true
+      );
+      const pts = calculateKillScore(part.scoreValue, shooter.combo, this.settings.difficulty);
+      shooter.score += pts;
+      spawnFloatingText(this.floatingTexts, partRect.x, partRect.y, `${part.name} +${pts}`, '#38BDF8');
+    }
+  }
+
+  private damageBossCore(
+    boss: BossEntity,
+    damage: number,
+    hitX: number,
+    hitY: number,
+    color: string
+  ): void {
+    boss.hp -= damage;
+    boss.hitFlashFrames = 3;
+    audioEngine.playHit();
+    spawnParticleBurst(this.particles, hitX, hitY, 4, [color, '#FFFFFF'], 1.4, 10, false);
+  }
+
+  private triggerBossDefeat(boss: BossEntity, shooter: PlayerEntity): void {
+    boss.hp = 0;
+    boss.defeated = true;
+    boss.defeatTimer = 95;
+    this.hitStopFrames = 4;
+    this.camera.addShake(0.7);
+    const baseScore = BOSS_CONFIGS[boss.id].scoreValue;
+    const pts = calculateKillScore(baseScore, shooter.combo, this.settings.difficulty);
+    shooter.score += pts;
+    spawnFloatingText(this.floatingTexts, boss.x + boss.width * 0.5, boss.y, `+${pts}`, '#FACC15');
+    this.pushHud(true);
+  }
+
+  private handleTileDestroyed(tx: number, ty: number): void {
+    const cx = tx * TILE_SIZE + TILE_SIZE * 0.5;
+    const cy = ty * TILE_SIZE + TILE_SIZE * 0.5;
+    audioEngine.playExplosion(false);
+    spawnParticleBurst(this.particles, cx, cy, 10, ['#D97706', '#92400E', '#FEF08A'], 2.2, 18, true);
+    const roll = Math.random();
+    if (roll < 0.55) {
+      spawnPickup(this.pickups, 'MEDAL', cx, cy);
+    } else if (roll < 0.8) {
+      spawnPickup(this.pickups, 'GRENADE', cx, cy);
     }
   }
 
@@ -907,8 +1076,13 @@ export class GameSimulation {
         }
       } else if (isHeavy) {
         spawnPickup(this.pickups, 'ONE_UP', e.x + e.width * 0.5, e.y + 8);
-      } else if (Math.random() < 0.14) {
-        spawnPickup(this.pickups, 'GRENADE', e.x + 7, e.y + 8);
+      } else {
+        const roll = Math.random();
+        if (roll < 0.1) {
+          spawnPickup(this.pickups, 'GRENADE', e.x + 7, e.y + 8);
+        } else if (roll < 0.2) {
+          spawnPickup(this.pickups, 'MEDAL', e.x + 7, e.y + 8);
+        }
       }
     } else {
       audioEngine.playHit();
@@ -934,6 +1108,26 @@ export class GameSimulation {
 
     if (b.owner === 'P1' || b.owner === 'P2') {
       const shooter = b.owner === 'P1' ? this.players[0] : this.players[1];
+      if (!shooter) return;
+
+      // Splash destroys nearby tile 7 crates
+      const stage = this.stages[this.stageIndex];
+      if (stage) {
+        const minTx = Math.max(0, Math.floor((b.x - rad) / TILE_SIZE));
+        const maxTx = Math.min(stage.widthTiles - 1, Math.floor((b.x + rad) / TILE_SIZE));
+        const minTy = Math.max(0, Math.floor((b.y - rad) / TILE_SIZE));
+        const maxTy = Math.min(stage.heightTiles - 1, Math.floor((b.y + rad) / TILE_SIZE));
+        for (let ty = minTy; ty <= maxTy; ty++) {
+          for (let tx = minTx; tx <= maxTx; tx++) {
+            const idx = ty * stage.widthTiles + tx;
+            if (stage.tiles[idx] === 7) {
+              stage.tiles[idx] = 0;
+              this.handleTileDestroyed(tx, ty);
+            }
+          }
+        }
+      }
+
       for (const e of this.enemies.items) {
         if (!e.active || e.dying) continue;
         if (circleRectOverlap(b.x, b.y, rad, { x: e.x, y: e.y, width: e.width, height: e.height })) {
@@ -941,21 +1135,26 @@ export class GameSimulation {
         }
       }
       if (this.boss && this.boss.active && !this.boss.defeated && this.boss.invulnFrames === 0) {
+        const boss = this.boss;
+        for (const part of boss.parts) {
+          if (part.destroyed) continue;
+          const partRect = getBossPartRect(boss, part);
+          if (circleRectOverlap(b.x, b.y, rad, partRect)) {
+            this.damageBossPart(boss, part, partRect, b.damage * 0.85, shooter);
+          }
+        }
         if (
           circleRectOverlap(b.x, b.y, rad, {
-            x: this.boss.x,
-            y: this.boss.y,
-            width: this.boss.width,
-            height: this.boss.height,
+            x: boss.x,
+            y: boss.y,
+            width: boss.width,
+            height: boss.height,
           })
         ) {
-          this.boss.hp -= b.damage;
-          this.boss.hitFlashFrames = 4;
-          if (this.boss.hp <= 0) {
-            this.boss.hp = 0;
-            this.boss.defeated = true;
-            this.boss.defeatTimer = 95;
-          }
+          this.damageBossCore(boss, b.damage, b.x, b.y, '#F97316');
+        }
+        if (boss.hp <= 0 && !boss.defeated) {
+          this.triggerBossDefeat(boss, shooter);
         }
       }
     } else {
@@ -974,7 +1173,7 @@ export class GameSimulation {
       pl.weapons = res.slots;
       pl.activeWeaponIndex = res.activeIndex;
       const wName = WEAPON_CONFIGS[pk.weaponId].shortTag;
-      const lv = pl.weapons[res.activeIndex].level;
+      const lv = pl.weapons[res.activeIndex]?.level ?? 1;
       spawnFloatingText(
         this.floatingTexts,
         pl.x + 6,
@@ -990,6 +1189,11 @@ export class GameSimulation {
     } else if (pk.kind === 'ONE_UP') {
       pl.lives = Math.min(9, pl.lives + 1);
       spawnFloatingText(this.floatingTexts, pl.x + 6, pl.y - 6, '1-UP!', '#22C55E');
+      audioEngine.playPickup(true);
+    } else if (pk.kind === 'MEDAL') {
+      const pts = calculateKillScore(500, pl.combo, this.settings.difficulty);
+      pl.score += pts;
+      spawnFloatingText(this.floatingTexts, pl.x + 6, pl.y - 6, `+${pts}`, '#FACC15');
       audioEngine.playPickup(true);
     }
     this.pushHud(true);
@@ -1025,10 +1229,12 @@ export class GameSimulation {
   }
 
   private handleBossDefeated(boss: BossEntity): void {
-    if (boss.id === 'SEVENTH_SUN' && !this.escapeActive) {
-      // Stage 5 Final Boss triggers floor collapse into vertical escape climb!
+    const stage = this.stages[this.stageIndex];
+    if (boss.id === 'SEVENTH_SUN' && !this.escapeActive && stage) {
+      // Stage 5 Final Boss unlocks arena & triggers floor collapse into vertical escape climb!
+      this.camera.unlockArena(stage.widthTiles * TILE_SIZE);
       this.escapeActive = true;
-      this.escapeCollapseY = this.stages[this.stageIndex].bossFloorY + 24;
+      this.escapeCollapseY = stage.bossFloorY + 24;
       this.showAnnouncer(
         'CORE CRITICAL — ESCAPE!',
         'CLIMB THE CENTRAL ROPE TO THE SHUTTLE!',
@@ -1044,6 +1250,7 @@ export class GameSimulation {
   private completeStage(): void {
     const stage = this.stages[this.stageIndex];
     const p1 = this.players[0];
+    if (!stage || !p1) return;
     const p2 = this.players[1];
     const totalKills = p1.kills + (p2?.active ? p2.kills : 0);
     const totalFired = p1.shotsFired + (p2?.active ? p2.shotsFired : 0);
@@ -1070,6 +1277,7 @@ export class GameSimulation {
 
   public render(ctx: CanvasRenderingContext2D): void {
     const stage = this.stages[this.stageIndex];
+    if (!stage) return;
     const camX = Math.round(this.camera.x + this.camera.shakeOffsetX);
     const camY = Math.round(this.camera.y + this.camera.shakeOffsetY);
 
@@ -1107,12 +1315,112 @@ export class GameSimulation {
       camY
     );
 
-    renderCanvasHud(ctx, this.buildHudSnapshot(), this.tick);
+    this.syncCanvasHudCache();
+    const p2JoinHint = CONTROL_LAYOUTS[this.settings.controlLayout].p2Labels.joinOrStart ?? 'NUM ENTER / \\';
+    renderCanvasHud(ctx, this.canvasHudCache, this.tick, p2JoinHint);
+  }
+
+  private syncPlayerHudInto(p: PlayerEntity, target: PlayerHudState): void {
+    const activeSlot = p.weapons[p.activeWeaponIndex] ?? p.weapons[0];
+    const cfg = activeSlot ? WEAPON_CONFIGS[activeSlot.id] : WEAPON_CONFIGS.WARDOG;
+    target.active = p.active;
+    target.hero = p.hero;
+    target.lives = p.lives;
+    target.score = p.score;
+    target.combo = p.combo;
+    target.comboTimer = p.comboTimer;
+    target.grenades = p.grenades;
+    target.weapons.length = p.weapons.length;
+    for (let i = 0; i < p.weapons.length; i++) {
+      const src = p.weapons[i];
+      if (!src) continue;
+      let dst = target.weapons[i];
+      if (!dst) {
+        dst = { id: src.id, level: src.level };
+        target.weapons[i] = dst;
+      } else {
+        dst.id = src.id;
+        dst.level = src.level;
+      }
+    }
+    target.activeWeaponIndex = p.activeWeaponIndex;
+    target.chargeRatio = cfg.isChargeWeapon ? p.chargeFrames / 45 : 0;
+    target.dead = p.dead;
+  }
+
+  private syncCanvasHudCache(): void {
+    const c = this.canvasHudCache;
+    const p1 = this.players[0];
+    const p2 = this.players[1];
+
+    c.screen = this.screen;
+    c.campaignRunId = this.campaignRunId;
+    c.playerCount = this.playerCount;
+    c.stageIndex = this.stageIndex + 1;
+    c.stageName = this.stages[this.stageIndex]?.name ?? '';
+    c.credits = this.credits;
+    c.continueTimer = this.continueTimer;
+    c.announcerText = this.announcerText;
+    c.announcerSubtext = this.announcerSubtext;
+    c.announcerTimer = this.announcerTimer;
+    c.attractMode = this.attractMode;
+
+    if (p1) {
+      this.syncPlayerHudInto(p1, c.p1);
+    }
+    if (p2 && p2.active) {
+      if (!c.p2) {
+        c.p2 = {
+          active: true,
+          hero: p2.hero,
+          lives: p2.lives,
+          score: p2.score,
+          combo: p2.combo,
+          comboTimer: p2.comboTimer,
+          grenades: p2.grenades,
+          weapons: [],
+          activeWeaponIndex: 0,
+          chargeRatio: 0,
+          dead: p2.dead,
+        };
+      }
+      this.syncPlayerHudInto(p2, c.p2);
+    } else if (c.p2) {
+      c.p2.active = false;
+    }
+
+    if (this.boss && this.boss.active && !this.boss.defeated) {
+      let aliveParts = 0;
+      for (const pt of this.boss.parts) {
+        if (!pt.destroyed) aliveParts++;
+      }
+      if (!c.boss) {
+        c.boss = {
+          name: this.boss.name,
+          title: this.boss.title,
+          hp: Math.ceil(this.boss.hp),
+          maxHp: this.boss.maxHp,
+          phase: this.boss.phase,
+          partsAlive: aliveParts,
+          partsTotal: this.boss.parts.length,
+        };
+      } else {
+        c.boss.name = this.boss.name;
+        c.boss.title = this.boss.title;
+        c.boss.hp = Math.ceil(this.boss.hp);
+        c.boss.maxHp = this.boss.maxHp;
+        c.boss.phase = this.boss.phase;
+        c.boss.partsAlive = aliveParts;
+        c.boss.partsTotal = this.boss.parts.length;
+      }
+    } else {
+      c.boss = null;
+    }
   }
 
   private toPlayerHud(p: PlayerEntity): PlayerHudState {
     const activeSlot = p.weapons[p.activeWeaponIndex] ?? p.weapons[0];
-    const cfg = WEAPON_CONFIGS[activeSlot.id];
+    const cfg = activeSlot ? WEAPON_CONFIGS[activeSlot.id] : WEAPON_CONFIGS.WARDOG;
     return {
       active: p.active,
       hero: p.hero,
@@ -1135,6 +1443,7 @@ export class GameSimulation {
 
     return {
       screen: this.screen,
+      campaignRunId: this.campaignRunId,
       playerCount: this.playerCount,
       stageIndex: this.stageIndex + 1,
       stageName: this.stages[this.stageIndex]?.name ?? '',

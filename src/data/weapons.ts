@@ -130,5 +130,5 @@ export const PICKUPABLE_WEAPONS: readonly WeaponId[] = [
 ];
 
 export function getWeaponStat<T>(tuple: readonly [T, T, T], level: 1 | 2 | 3): T {
-  return tuple[level - 1];
+  return level === 1 ? tuple[0] : level === 2 ? tuple[1] : tuple[2];
 }

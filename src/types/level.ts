@@ -21,12 +21,12 @@ export interface TriggerSpawn {
   kind: EnemyKind;
   x: number;
   y: number;
-  facing?: 1 | -1;
-  dropWeapon?: WeaponId;
-  dropGrenade?: boolean;
-  wallAttached?: 'CEILING' | 'WALL_LEFT' | 'WALL_RIGHT';
-  patrolMinX?: number;
-  patrolMaxX?: number;
+  facing?: 1 | -1 | undefined;
+  dropWeapon?: WeaponId | undefined;
+  dropGrenade?: boolean | undefined;
+  wallAttached?: 'CEILING' | 'WALL_LEFT' | 'WALL_RIGHT' | undefined;
+  patrolMinX?: number | undefined;
+  patrolMaxX?: number | undefined;
 }
 
 export interface SetPieceZone {
@@ -47,7 +47,8 @@ export interface SetPieceZone {
   xEnd: number;
   yTop: number;
   yBottom: number;
-  periodFrames?: number;
+  periodFrames?: number | undefined;
+  shuttleX?: number | undefined;
 }
 
 export interface ParallaxLayerConfig {
@@ -99,15 +100,16 @@ export interface StageConfig {
   bossId: BossId;
   bossArenaX: number;
   bossFloorY: number;
+  spawnY: number;
   gravityScale: number;
-  isAutoScrollVehicle?: boolean;
-  autoScrollSpeed?: number;
+  isAutoScrollVehicle?: boolean | undefined;
+  autoScrollSpeed?: number | undefined;
   verticalClimbSection?: {
     xStart: number;
     xEnd: number;
     topY: number;
     bottomY: number;
-  };
+  } | undefined;
   weather: 'NONE' | 'RAIN' | 'SNOW' | 'ASH' | 'SPARKS';
   musicTheme: 'JUNGLE' | 'REFINERY' | 'MONASTERY' | 'MEGACITY' | 'ORBITAL';
 }

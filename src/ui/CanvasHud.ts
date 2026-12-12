@@ -6,7 +6,8 @@ import { INTERNAL_HEIGHT, INTERNAL_WIDTH } from '../types/level';
 export function renderCanvasHud(
   ctx: CanvasRenderingContext2D,
   hud: HudSnapshot,
-  tick: number
+  tick: number,
+  p2JoinHint = 'NUM ENTER / \\'
 ): void {
   if (hud.screen !== 'PLAYING' && hud.screen !== 'STAGE_INTRO' && hud.screen !== 'PAUSED' && hud.screen !== 'CONTINUE') {
     return;
@@ -20,12 +21,13 @@ export function renderCanvasHud(
     drawPlayerCluster(ctx, hud.p2, INTERNAL_WIDTH - 122, 5, true);
   } else if (!hud.attractMode && hud.screen === 'PLAYING') {
     if (Math.floor(tick / 24) % 2 === 0) {
+      const boxW = Math.min(130, 58 + p2JoinHint.length * 4);
       ctx.fillStyle = 'rgba(9, 13, 22, 0.78)';
-      ctx.fillRect(INTERNAL_WIDTH - 102, 5, 96, 14);
+      ctx.fillRect(INTERNAL_WIDTH - boxW - 6, 5, boxW, 14);
       ctx.fillStyle = '#38BDF8';
       ctx.font = 'bold 6px monospace';
       ctx.textAlign = 'right';
-      ctx.fillText('P2 PRESS [NUM ENTER]', INTERNAL_WIDTH - 9, 14);
+      ctx.fillText(`P2 PRESS [${p2JoinHint}]`, INTERNAL_WIDTH - 9, 14);
     }
   }
 
@@ -43,7 +45,7 @@ export function renderCanvasHud(
     ctx.fillStyle = '#F8FAFC';
     ctx.font = 'bold 6px monospace';
     ctx.textAlign = 'center';
-    ctx.fillText(`${hud.boss.name} · PH ${hud.boss.phase}`, INTERNAL_WIDTH / 2, by + 5);
+    ctx.fillText(`${hud.boss.name} · PH ${hud.boss.phase}`, Math.round(INTERNAL_WIDTH / 2), by + 5);
 
     ctx.fillStyle = '#1E293B';
     ctx.fillRect(bx, by + 8, barW, 5);
@@ -60,7 +62,7 @@ export function renderCanvasHud(
       ctx.fillStyle = '#FACC15';
       ctx.font = 'bold 8px monospace';
       ctx.textAlign = 'center';
-      ctx.fillText('DEMO PLAY · INSERT COIN / PRESS ENTER OR CLICK START', INTERNAL_WIDTH / 2, INTERNAL_HEIGHT - 8);
+      ctx.fillText('DEMO PLAY · INSERT COIN / PRESS ENTER OR CLICK START', Math.round(INTERNAL_WIDTH / 2), INTERNAL_HEIGHT - 8);
     }
   }
 
@@ -98,6 +100,7 @@ function drawPlayerCluster(
 ): void {
   const heroCfg = HERO_CONFIGS[p.hero];
   const activeWeapon = p.weapons[p.activeWeaponIndex] ?? p.weapons[0];
+  if (!activeWeapon) return;
   const wCfg = WEAPON_CONFIGS[activeWeapon.id];
 
   // Compact translucent dark steel plate
@@ -143,6 +146,7 @@ function drawPlayerCluster(
   // Reserve weapons indicator dots
   for (let i = 0; i < p.weapons.length; i++) {
     const slot = p.weapons[i];
+    if (!slot) continue;
     ctx.fillStyle = i === p.activeWeaponIndex ? WEAPON_CONFIGS[slot.id].color : '#475569';
     ctx.fillRect(x + 64 + i * 7, y + 14, 5, 4);
   }

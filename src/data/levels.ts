@@ -51,6 +51,7 @@ function buildStage1(): StageConfig {
   g.floorSpan(0, 24, 11);
   g.platform(12, 18, 8);
   g.platform(20, 24, 7);
+  g.set(16, 10, 7); // destructible supply crate
 
   // River gorge 1 + rope bridge (x: 25..45)
   g.floorSpan(25, 29, 13, 5); // river hazard below
@@ -58,6 +59,7 @@ function buildStage1(): StageConfig {
   g.floorSpan(30, 52, 11);
   g.platform(36, 44, 8);
   g.platform(46, 51, 6);
+  g.set(42, 10, 7);
 
   // Waterfall cliff tiers (x: 53..90)
   g.floorSpan(53, 68, 10);
@@ -67,6 +69,7 @@ function buildStage1(): StageConfig {
   g.floorSpan(75, 96, 11);
   g.platform(78, 85, 8);
   g.platform(87, 94, 6);
+  g.set(82, 10, 7);
 
   // Half-track mini-boss flat stretch (x: 97..138)
   g.floorSpan(97, 138, 11);
@@ -79,6 +82,7 @@ function buildStage1(): StageConfig {
   g.floorSpan(146, 168, 11);
   g.platform(150, 157, 8);
   g.platform(159, 165, 6);
+  g.set(154, 10, 7);
   g.floorSpan(169, 192, 10);
   g.platform(173, 182, 7);
 
@@ -90,13 +94,13 @@ function buildStage1(): StageConfig {
   g.fillRect(227, 2, 3, 9, 1);
 
   const spawns: TriggerSpawn[] = [
-    { id: 's1_r1', triggerX: 80, kind: 'RIFLEMAN', x: 350, y: 150 },
+    { id: 's1_r1', triggerX: 80, kind: 'RIFLEMAN', x: 350, y: 150, patrolMinX: 290, patrolMaxX: 380 },
     { id: 's1_c1', triggerX: 120, kind: 'CARRIER_DRONE', x: 400, y: 46, dropWeapon: 'HELLFAN' },
     { id: 's1_h1', triggerX: 220, kind: 'HOUND_DRONE', x: 470, y: 158 },
-    { id: 's1_s1', triggerX: 340, kind: 'SHIELD_TROOPER', x: 640, y: 150 },
-    { id: 's1_t1', triggerX: 460, kind: 'TURRET_NEST', x: 760, y: 98, wallAttached: 'CEILING' },
+    { id: 's1_s1', triggerX: 340, kind: 'SHIELD_TROOPER', x: 640, y: 150, patrolMinX: 560, patrolMaxX: 740 },
+    { id: 's1_t1', triggerX: 460, kind: 'TURRET_NEST', x: 760, y: 102, wallAttached: 'CEILING' },
     { id: 's1_j1', triggerX: 540, kind: 'JETPACK_RAIDER', x: 860, y: 60 },
-    { id: 's1_r2', triggerX: 640, kind: 'RIFLEMAN', x: 960, y: 134 },
+    { id: 's1_r2', triggerX: 640, kind: 'RIFLEMAN', x: 960, y: 134, patrolMinX: 890, patrolMaxX: 1060 },
     { id: 's1_c2', triggerX: 740, kind: 'CARRIER_DRONE', x: 1080, y: 42, dropWeapon: 'ARC_LANCE', dropGrenade: true },
     { id: 's1_m1', triggerX: 860, kind: 'MORTAR_CREW', x: 1240, y: 150 },
     { id: 's1_r3', triggerX: 1020, kind: 'RIFLEMAN', x: 1380, y: 150 },
@@ -106,7 +110,7 @@ function buildStage1(): StageConfig {
     { id: 's1_c3', triggerX: 1700, kind: 'CARRIER_DRONE', x: 2050, y: 44, dropWeapon: 'BUZZSAW' },
     { id: 's1_s2', triggerX: 1900, kind: 'SHIELD_TROOPER', x: 2260, y: 150 },
     { id: 's1_j2', triggerX: 2100, kind: 'JETPACK_RAIDER', x: 2440, y: 58 },
-    { id: 's1_t2', triggerX: 2280, kind: 'TURRET_NEST', x: 2560, y: 92, wallAttached: 'CEILING' },
+    { id: 's1_t2', triggerX: 2280, kind: 'TURRET_NEST', x: 2560, y: 102, wallAttached: 'CEILING' },
     { id: 's1_m2', triggerX: 2450, kind: 'MORTAR_CREW', x: 2760, y: 136 },
     { id: 's1_c4', triggerX: 2680, kind: 'CARRIER_DRONE', x: 2980, y: 42, dropWeapon: 'HORNET', dropGrenade: true },
   ];
@@ -147,6 +151,7 @@ function buildStage1(): StageConfig {
     bossId: 'VOSS',
     bossArenaX: 195 * TILE_SIZE,
     bossFloorY: 11 * TILE_SIZE,
+    spawnY: 136,
     gravityScale: 1,
     weather: 'NONE',
     musicTheme: 'JUNGLE',
@@ -161,6 +166,7 @@ function buildStage2(): StageConfig {
   // Catwalk entry
   g.floorSpan(0, 26, 11);
   g.platform(10, 18, 8);
+  g.set(16, 10, 7);
 
   // Conveyor belt deck 1 (pushing right & left)
   g.floorSpan(27, 50, 11, 3);
@@ -175,6 +181,7 @@ function buildStage2(): StageConfig {
   g.platform(88, 96, 8);
   g.platform(102, 110, 6);
   g.platform(116, 124, 8);
+  g.set(100, 10, 7);
 
   // Gunship skybridge (x: 129..172)
   g.floorSpan(129, 172, 11);
@@ -246,6 +253,7 @@ function buildStage2(): StageConfig {
     bossId: 'KESTREL',
     bossArenaX: 200 * TILE_SIZE,
     bossFloorY: 11 * TILE_SIZE,
+    spawnY: 136,
     gravityScale: 1,
     weather: 'ASH',
     musicTheme: 'REFINERY',
@@ -261,6 +269,7 @@ function buildStage3(): StageConfig {
   g.floorSpan(0, 38, 17);
   g.platform(14, 24, 14);
   g.platform(26, 35, 11);
+  g.set(18, 16, 7);
 
   // Avalanche boulder zone (x: 39..84)
   g.floorSpan(39, 84, 17);
@@ -275,6 +284,7 @@ function buildStage3(): StageConfig {
   g.rope(101, 5, 13);
   g.floorSpan(103, 135, 11); // upper ridge!
   g.platform(108, 118, 8);
+  g.set(112, 10, 7);
 
   // High Monastery Battlements (x: 136..186)
   g.floorSpan(136, 140, 18, 5);
@@ -338,6 +348,7 @@ function buildStage3(): StageConfig {
     bossId: 'TALLOW',
     bossArenaX: 189 * TILE_SIZE,
     bossFloorY: 11 * TILE_SIZE,
+    spawnY: 230,
     gravityScale: 1,
     verticalClimbSection: {
       xStart: 1360,
@@ -425,6 +436,7 @@ function buildStage4(): StageConfig {
     bossId: 'ISHIKAWA',
     bossArenaX: 226 * TILE_SIZE,
     bossFloorY: 11 * TILE_SIZE,
+    spawnY: 136,
     gravityScale: 1,
     isAutoScrollVehicle: true,
     autoScrollSpeed: 1.55,
@@ -459,6 +471,7 @@ function buildStage5(): StageConfig {
   g.platform(104, 114, 13);
   g.platform(122, 132, 13);
   g.platform(140, 150, 13);
+  g.set(118, 16, 7);
 
   // Ascent to Core Chamber (x: 159..195)
   g.floorSpan(159, 195, 17);
@@ -497,7 +510,7 @@ function buildStage5(): StageConfig {
     { id: 's5_las1', kind: 'LASER_GRID', xStart: 1640, xEnd: 1664, yTop: 120, yBottom: 272, periodFrames: 110 },
     { id: 's5_las2', kind: 'LASER_GRID', xStart: 1940, xEnd: 1964, yTop: 120, yBottom: 272, periodFrames: 130 },
     { id: 's5_las3', kind: 'LASER_GRID', xStart: 2220, xEnd: 2244, yTop: 120, yBottom: 272, periodFrames: 100 },
-    { id: 's5_esc', kind: 'ESCAPE_SHAFT', xStart: 3150, xEnd: 3800, yTop: 0, yBottom: 320 },
+    { id: 's5_esc', kind: 'ESCAPE_SHAFT', xStart: 3150, xEnd: 3800, yTop: 0, yBottom: 320, shuttleX: 3424 },
   ];
 
   return {
@@ -528,6 +541,7 @@ function buildStage5(): StageConfig {
     bossId: 'SEVENTH_SUN',
     bossArenaX: 198 * TILE_SIZE,
     bossFloorY: 17 * TILE_SIZE,
+    spawnY: 230,
     gravityScale: 0.72,
     weather: 'SPARKS',
     musicTheme: 'ORBITAL',
@@ -539,5 +553,5 @@ export function createStages(): StageConfig[] {
 }
 
 export function randomPickupWeapon(): (typeof PICKUPABLE_WEAPONS)[number] {
-  return PICKUPABLE_WEAPONS[Math.floor(Math.random() * PICKUPABLE_WEAPONS.length)];
+  return PICKUPABLE_WEAPONS[Math.floor(Math.random() * PICKUPABLE_WEAPONS.length)] ?? 'HELLFAN';
 }

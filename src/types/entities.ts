@@ -90,10 +90,10 @@ export interface EnemyEntity {
   dying: boolean;
   animFrame: number;
   scoreValue: number;
-  dropWeapon?: WeaponId;
-  dropGrenade?: boolean;
-  shieldFront?: boolean;
-  wallAttached?: 'CEILING' | 'WALL_LEFT' | 'WALL_RIGHT';
+  dropWeapon?: WeaponId | undefined;
+  dropGrenade?: boolean | undefined;
+  shieldFront?: boolean | undefined;
+  wallAttached?: 'CEILING' | 'WALL_LEFT' | 'WALL_RIGHT' | undefined;
   patrolMinX: number;
   patrolMaxX: number;
   baseY: number;
@@ -227,7 +227,7 @@ export type PickupKind = 'WEAPON' | 'GRENADE' | 'ONE_UP' | 'MEDAL';
 export interface PickupEntity {
   active: boolean;
   kind: PickupKind;
-  weaponId?: WeaponId;
+  weaponId?: WeaponId | undefined;
   x: number;
   y: number;
   vx: number;

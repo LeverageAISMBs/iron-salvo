@@ -110,23 +110,15 @@ function resolveAimDir(input: PlayerInputState, facing: 1 | -1, onGround: boolea
   return facing === 1 ? 'RIGHT' : 'LEFT';
 }
 
-function weaponToProjectileKind(id: WeaponId): ProjectileKind {
-  switch (id) {
-    case 'WARDOG':
-      return 'SMG';
-    case 'HELLFAN':
-      return 'SHOTGUN';
-    case 'ARC_LANCE':
-      return 'ARC';
-    case 'BUZZSAW':
-      return 'BUZZSAW';
-    case 'HORNET':
-      return 'MISSILE';
-    case 'MAGMA':
-      return 'FLAME';
-    case 'WIDOWMAKER':
-      return 'RAIL';
-  }
+function weaponConfigToProjectileKind(
+  cfg: (typeof WEAPON_CONFIGS)[WeaponId]
+): ProjectileKind {
+  if (cfg.isChargeWeapon) return 'RAIL';
+  if (cfg.isBeam) return 'ARC';
+  if (cfg.isRicochet) return 'BUZZSAW';
+  if (cfg.isHoming) return 'MISSILE';
+  if (cfg.isFlame) return 'FLAME';
+  return cfg.id === 'HELLFAN' ? 'SHOTGUN' : 'SMG';
 }
 
 export function updatePlayer(
@@ -139,7 +131,9 @@ export function updatePlayer(
   projectiles: ObjectPool<ProjectileEntity>,
   particles: ObjectPool<ParticleEntity>,
   onAddShake: (amount: number) => void,
-  onPlayerDied: (p: PlayerEntity) => void
+  onPlayerDied: (p: PlayerEntity) => void,
+  safeRespawnY?: number,
+  bossDefeatedVictory?: boolean
 ): void {
   if (!p.active) return;
 
@@ -149,7 +143,7 @@ export function updatePlayer(
       p.dead = false;
       p.invulnFrames = 130;
       p.x = Math.max(camX + 36, p.x);
-      p.y = Math.max(24, stage.bossFloorY - 96);
+      p.y = safeRespawnY ?? Math.max(24, stage.bossFloorY - 96);
       p.vx = 0;
       p.vy = 0;
       p.activeWeaponIndex = 0;
@@ -310,7 +304,15 @@ export function updatePlayer(
   p.vy = vertRes.vy;
   p.onGround = vertRes.onGround;
   if (vertRes.conveyorPush !== 0 && p.slideFrames === 0) {
-    p.x = Math.max(camX + 2, Math.min(camX + INTERNAL_WIDTH - p.width - 2, p.x + vertRes.conveyorPush));
+    const pushRes = resolveHorizontalTileCollision(
+      stage,
+      p.x,
+      p.y,
+      p.width,
+      p.height,
+      vertRes.conveyorPush
+    );
+    p.x = Math.max(camX + 2, Math.min(camX + INTERNAL_WIDTH - p.width - 2, pushRes.x));
   }
 
   // Pit / hazard death check
@@ -320,7 +322,7 @@ export function updatePlayer(
       return;
     } else {
       // Safe lift out during spawn invuln
-      p.y = Math.max(24, stage.bossFloorY - 64);
+      p.y = safeRespawnY ?? Math.max(24, stage.bossFloorY - 64);
       p.vy = -2;
     }
   }
@@ -334,7 +336,9 @@ export function updatePlayer(
   }
 
   // Animation state
-  if (isBikeMode) p.animState = 'BIKE';
+  if (bossDefeatedVictory && p.onGround && Math.abs(p.vx) < 0.2) {
+    p.animState = 'VICTORY';
+  } else if (isBikeMode) p.animState = 'BIKE';
   else if (p.slideFrames > 0) p.animState = 'SLIDE';
   else if (p.onRope) p.animState = 'CLIMB';
   else if (!p.onGround) p.animState = 'JUMP';
@@ -344,13 +348,14 @@ export function updatePlayer(
 
   // Shooting
   const activeSlot = p.weapons[p.activeWeaponIndex] ?? p.weapons[0];
+  if (!activeSlot) return;
   const weaponCfg = WEAPON_CONFIGS[activeSlot.id];
   const aimVec = aimDirToVector(p.aimDir);
   const muzzleX = p.x + p.width * 0.5 + aimVec.dx * 10;
   const muzzleY = p.y + (p.crouching ? 12 : 8) + aimVec.dy * 8;
 
   if (weaponCfg.isChargeWeapon) {
-    if (input.shoot) {
+    if (input.shoot && p.fireCooldown === 0) {
       p.chargeFrames = Math.min(45, p.chargeFrames + 1);
     } else if (p.chargeFrames > 0 && p.fireCooldown === 0) {
       const chargeRatio = p.chargeFrames / 45;
@@ -392,7 +397,7 @@ export function updatePlayer(
     const dmg = getWeaponDamage(activeSlot.id, activeSlot.level);
     const pierce = getWeaponStat(weaponCfg.pierceByLevel, activeSlot.level);
     const baseAngle = Math.atan2(aimVec.dy, aimVec.dx);
-    const kind = weaponToProjectileKind(activeSlot.id);
+    const kind = weaponConfigToProjectileKind(weaponCfg);
     const maxLife = Math.max(12, Math.round(weaponCfg.maxRangePx / spd));
 
     for (let i = 0; i < count; i++) {
@@ -410,14 +415,14 @@ export function updatePlayer(
         y: muzzleY,
         vx: Math.cos(a) * spd,
         vy: Math.sin(a) * spd,
-        radius: kind === 'FLAME' ? 4 : kind === 'BUZZSAW' ? 4 : 2.5,
+        radius: weaponCfg.isFlame ? 4 : weaponCfg.isRicochet ? 4 : 2.5,
         damage: dmg,
         pierceLeft: pierce,
-        bouncesLeft: kind === 'BUZZSAW' ? 2 + activeSlot.level : 0,
+        bouncesLeft: weaponCfg.isRicochet ? 2 + activeSlot.level : 0,
         lifeFrames: maxLife,
         color: weaponCfg.color,
         coreColor: weaponCfg.accentColor,
-        chainCount: kind === 'ARC' ? activeSlot.level : 0,
+        chainCount: weaponCfg.isBeam ? activeSlot.level : 0,
       });
     }
 
@@ -498,10 +503,11 @@ export function renderPlayer(
 
   // Aim barrel indicator + muzzle flash
   const activeSlot = p.weapons[p.activeWeaponIndex] ?? p.weapons[0];
+  if (!activeSlot) return;
   const weaponCfg = WEAPON_CONFIGS[activeSlot.id];
   const vec = aimDirToVector(p.aimDir);
-  const bx = sx + 6 + vec.dx * 8;
-  const by = sy + (p.crouching ? 12 : 8) + vec.dy * 8;
+  const bx = Math.round(sx + 6 + vec.dx * 8);
+  const by = Math.round(sy + (p.crouching ? 12 : 8) + vec.dy * 8);
 
   ctx.strokeStyle = weaponCfg.color;
   ctx.lineWidth = 2;
@@ -512,9 +518,9 @@ export function renderPlayer(
 
   if (p.muzzleFlashFrames > 0) {
     ctx.fillStyle = '#FEF08A';
-    ctx.fillRect(Math.round(bx - 2), Math.round(by - 2), 4, 4);
+    ctx.fillRect(bx - 2, by - 2, 4, 4);
     ctx.fillStyle = '#FFFFFF';
-    ctx.fillRect(Math.round(bx - 1), Math.round(by - 1), 2, 2);
+    ctx.fillRect(bx - 1, by - 1, 2, 2);
   }
 
   // Widowmaker charge aura

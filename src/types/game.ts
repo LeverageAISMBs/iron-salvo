@@ -15,6 +15,8 @@ export type GameScreenState =
 
 export type Difficulty = 'EASY' | 'ARCADE' | 'HARD';
 
+export type ControlLayoutId = 'ARROWS_SPACE' | 'WASD_SPACE' | 'CLASSIC_ARCADE';
+
 export type HeroId = 'ROOK' | 'VEGA';
 
 export type WeaponId =
@@ -62,6 +64,7 @@ export interface GameSettings {
   muted: boolean;
   crtEnabled: boolean;
   difficulty: Difficulty;
+  controlLayout: ControlLayoutId;
 }
 
 export interface HighScoreEntry {
@@ -89,6 +92,7 @@ export interface StageTally {
 
 export interface HudSnapshot {
   screen: GameScreenState;
+  campaignRunId: number;
   playerCount: 1 | 2;
   stageIndex: number;
   stageName: string;
@@ -145,11 +149,11 @@ export interface WeaponConfig {
   pelletCountByLevel: readonly [number, number, number];
   pierceByLevel: readonly [number, number, number];
   maxRangePx: number;
-  isChargeWeapon?: boolean;
-  isBeam?: boolean;
-  isRicochet?: boolean;
-  isHoming?: boolean;
-  isFlame?: boolean;
+  isChargeWeapon?: boolean | undefined;
+  isBeam?: boolean | undefined;
+  isRicochet?: boolean | undefined;
+  isHoming?: boolean | undefined;
+  isFlame?: boolean | undefined;
 }
 
 export interface HeroConfig {

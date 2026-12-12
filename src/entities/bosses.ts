@@ -1,10 +1,13 @@
 import { BOSS_CONFIGS } from '../data/enemies';
+import { BOSS_GRIDS } from '../data/sprites';
 import { audioEngine } from '../engine/audio';
 import type { ObjectPool } from '../engine/pool';
 import { DIFFICULTY_MODIFIERS } from '../engine/rules';
+import { spriteBank } from '../engine/sprites';
 import type {
   BossEntity,
   BossId,
+  BossPart,
   EnemyEntity,
   ParticleEntity,
   PlayerEntity,
@@ -14,6 +17,20 @@ import type { Difficulty } from '../types/game';
 import { INTERNAL_WIDTH } from '../types/level';
 import { spawnEnemy } from './enemies';
 import { spawnParticleBurst, spawnProjectile } from './projectiles';
+
+export function getBossPartRect(
+  boss: BossEntity,
+  part: BossPart
+): { x: number; y: number; width: number; height: number } {
+  const localX =
+    boss.facing === -1 ? part.offsetX : boss.width - part.offsetX - part.width;
+  return {
+    x: boss.x + localX,
+    y: boss.y + part.offsetY,
+    width: part.width,
+    height: part.height,
+  };
+}
 
 export function createBoss(
   bossId: BossId,
@@ -214,6 +231,7 @@ export function updateBoss(
       // Stage 2: Madame Kestrel — dive-bomb runs + feather-blade volleys
       if (b.state === 'DIVE') {
         b.x += b.vx;
+        b.x = Math.max(b.arenaLeft + 16, Math.min(b.arenaRight - b.width - 16, b.x));
         b.y += b.vy;
         if (b.y >= b.arenaFloorY - b.height - 8) {
           b.vy = -2.4;
@@ -323,15 +341,16 @@ export function updateBoss(
         b.telegraphFrames--;
         if (b.telegraphFrames === 0) {
           if (b.attackIndex % 2 === 0) {
-            // Acid glob volley
+            // Acid glob volley (facing-mirrored nozzle)
+            const nozzleX = b.facing === -1 ? b.x + 8 : b.x + b.width - 8;
             const count = 3 + b.phase;
             for (let i = 0; i < count; i++) {
               spawnProjectile(projectiles, {
                 owner: 'ENEMY',
                 kind: 'ACID_GLOB',
-                x: b.x + 8,
+                x: nozzleX,
                 y: b.y + 18,
-                vx: -1.4 - i * 0.55,
+                vx: b.facing * (1.4 + i * 0.55),
                 vy: -2.4 - Math.random() * 1.1,
                 radius: 3.5,
                 damage: 1,
@@ -342,13 +361,14 @@ export function updateBoss(
               });
             }
           } else {
-            // Bio-laser spread from canopy turret
-            const baseAngle = Math.atan2(ty - (b.y + 8), tx - (b.x + 24));
+            // Bio-laser spread from canopy turret (facing-mirrored)
+            const canopyX = b.facing === -1 ? b.x + 24 : b.x + b.width - 24;
+            const baseAngle = Math.atan2(ty - (b.y + 8), tx - canopyX);
             for (const off of [-0.25, 0, 0.25]) {
               spawnProjectile(projectiles, {
                 owner: 'ENEMY',
                 kind: 'LASER_ORB',
-                x: b.x + 24,
+                x: canopyX,
                 y: b.y + 8,
                 vx: Math.cos(baseAngle + off) * 3.1,
                 vy: Math.sin(baseAngle + off) * 3.1,
@@ -444,65 +464,27 @@ export function renderBoss(
     ctx.strokeRect(sx - 3, sy - 3, b.width + 6, b.height + 6);
   }
 
-  // Distinct procedural 16-bit sprite silhouettes for each of the 5 bosses
-  if (b.id === 'VOSS') {
-    ctx.fillStyle = flash ? '#FFFFFF' : '#334155';
-    ctx.fillRect(sx + 4, sy + 8, 28, 30);
-    ctx.fillStyle = flash ? '#FFFFFF' : '#DC2626';
-    ctx.fillRect(sx + 8, sy + 12, 20, 14);
-    // Cyborg head & glowing visor
-    ctx.fillStyle = flash ? '#FFFFFF' : '#94A3B8';
-    ctx.fillRect(sx + 10, sy, 16, 10);
-    ctx.fillStyle = '#FACC15';
-    ctx.fillRect(sx + 12, sy + 3, 12, 3);
-    // Legs
-    ctx.fillStyle = '#1E293B';
-    ctx.fillRect(sx + 6, sy + 38, 9, 8);
-    ctx.fillRect(sx + 21, sy + 38, 9, 8);
-  } else if (b.id === 'KESTREL') {
-    ctx.fillStyle = flash ? '#FFFFFF' : '#1E1B4B';
-    ctx.fillRect(sx + 10, sy + 4, 20, 22);
-    ctx.fillStyle = flash ? '#FFFFFF' : '#38BDF8';
-    ctx.fillRect(sx + 14, sy + 8, 12, 8);
-    ctx.fillStyle = flash ? '#FFFFFF' : '#F43F5E';
-    ctx.fillRect(sx + 16, sy, 8, 6);
-  } else if (b.id === 'TALLOW') {
-    ctx.fillStyle = flash ? '#FFFFFF' : '#581C87';
-    ctx.fillRect(sx + 4, sy + 10, 24, 30);
-    ctx.fillStyle = flash ? '#FFFFFF' : '#F59E0B';
-    ctx.fillRect(sx + 10, sy, 12, 12);
-    ctx.fillStyle = '#FEF08A';
-    ctx.fillRect(sx + 12, sy + 4, 8, 3);
-  } else if (b.id === 'ISHIKAWA') {
-    // Mutated Bio-Creature Tank
-    ctx.fillStyle = flash ? '#FFFFFF' : '#365314';
-    ctx.fillRect(sx + 4, sy + 12, 48, 28);
-    ctx.fillStyle = flash ? '#FFFFFF' : '#84CC16';
-    ctx.fillRect(sx + 10, sy + 18, 36, 16);
-    ctx.fillStyle = '#EF4444';
-    ctx.fillRect(sx + 12, sy + 20, 6, 6);
-    // Dr. Ishikawa rider canopy
-    ctx.fillStyle = flash ? '#FFFFFF' : '#EC4899';
-    ctx.fillRect(sx + 20, sy + 2, 16, 12);
-  } else if (b.id === 'SEVENTH_SUN') {
-    // AI Fortress Core
-    ctx.fillStyle = flash ? '#FFFFFF' : '#0F172A';
-    ctx.fillRect(sx, sy + 8, b.width, b.height - 16);
-    ctx.fillStyle = flash ? '#FFFFFF' : '#1E293B';
-    ctx.fillRect(sx + 6, sy + 12, b.width - 12, b.height - 24);
-    // Central pulsing AI core eye
-    const coreColor = b.phase === 3 ? '#EF4444' : b.phase === 2 ? '#F97316' : '#38BDF8';
-    ctx.fillStyle = flash ? '#FFFFFF' : coreColor;
-    ctx.fillRect(sx + 20, sy + 24, 24, 24);
-    ctx.fillStyle = '#FEF08A';
-    ctx.fillRect(sx + 26, sy + 30, 12, 12);
+  // Procedural 16-bit palette-indexed sprite grids for each of the 5 bosses
+  if (b.id === 'SEVENTH_SUN') {
+    const gridKey =
+      b.phase === 3
+        ? 'SEVENTH_SUN_P3'
+        : b.phase === 2
+        ? 'SEVENTH_SUN_P2'
+        : 'SEVENTH_SUN_P1';
+    const grid = BOSS_GRIDS[gridKey];
+    spriteBank.drawCustomGrid(ctx, `BOSS_${gridKey}`, grid.rows, grid.palette, sx, sy, 1, flash);
+  } else {
+    const grid = BOSS_GRIDS[b.id];
+    spriteBank.drawCustomGrid(ctx, `BOSS_${b.id}`, grid.rows, grid.palette, sx, sy, -b.facing as 1 | -1, flash);
   }
 
-  // Render destructible parts!
+  // Render facing-aligned destructible parts!
   for (const part of b.parts) {
     if (part.destroyed) continue;
-    const px = sx + part.offsetX;
-    const py = sy + part.offsetY;
+    const worldPart = getBossPartRect(b, part);
+    const px = Math.round(worldPart.x - camX);
+    const py = Math.round(worldPart.y - camY);
     const pFlash = part.hitFlashFrames > 0;
     ctx.fillStyle = pFlash ? '#FFFFFF' : '#475569';
     ctx.fillRect(px, py, part.width, part.height);

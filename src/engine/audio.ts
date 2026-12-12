@@ -8,12 +8,12 @@ interface PatternTheme {
   lead: readonly number[];
 }
 
-const NOTE_FREQ: Record<string, number> = {
+const NOTE_FREQ = {
   C2: 65.41, D2: 73.42, E2: 82.41, F2: 87.31, G2: 98.0, A2: 110.0, Bb2: 116.54, B2: 123.47,
   C3: 130.81, D3: 146.83, Eb3: 155.56, E3: 164.81, F3: 174.61, G3: 196.0, Ab3: 207.65, A3: 220.0, Bb3: 233.08, B3: 246.94,
   C4: 261.63, D4: 293.66, Eb4: 311.13, E4: 329.63, F4: 349.23, G4: 392.0, Ab4: 415.3, A4: 440.0, Bb4: 466.16, B4: 493.88,
   C5: 523.25, D5: 587.33, Eb5: 622.25, E5: 659.25, F5: 698.46, G5: 783.99, A5: 880.0,
-};
+} as const;
 
 const MUSIC_PATTERNS: Record<MusicTheme, PatternTheme> = {
   TITLE: {
@@ -62,6 +62,7 @@ class ChiptuneAudioEngine {
   private currentTheme: MusicTheme | null = null;
   private stepIdx = 0;
   private stepTimer: number | null = null;
+  private nextNoteTime = 0;
   private musicPaused = false;
 
   private ensureContext(): AudioContext | null {
@@ -114,52 +115,67 @@ class ChiptuneAudioEngine {
     freqStart: number,
     freqEnd: number,
     durationSec: number,
-    gainLevel = 0.2
+    gainLevel = 0.2,
+    startDelaySec = 0
   ): void {
     if (this.muted || this.volume <= 0.01) return;
     const ctx = this.ensureContext();
     if (!ctx || !this.masterGain) return;
 
-    const now = ctx.currentTime;
+    const startTime = ctx.currentTime + Math.max(0, startDelaySec);
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = type;
-    osc.frequency.setValueAtTime(Math.max(30, freqStart), now);
+    osc.frequency.setValueAtTime(Math.max(30, freqStart), startTime);
     if (freqEnd !== freqStart) {
-      osc.frequency.exponentialRampToValueAtTime(Math.max(30, freqEnd), now + durationSec);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(30, freqEnd), startTime + durationSec);
     }
 
-    gain.gain.setValueAtTime(gainLevel, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + durationSec);
+    gain.gain.setValueAtTime(gainLevel, startTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, startTime + durationSec);
 
     osc.connect(gain);
     gain.connect(this.masterGain);
-    osc.start(now);
-    osc.stop(now + durationSec + 0.01);
+    osc.onended = () => {
+      osc.disconnect();
+      gain.disconnect();
+    };
+    osc.start(startTime);
+    osc.stop(startTime + durationSec + 0.01);
   }
 
-  private playNoise(durationSec: number, filterFreq: number, gainLevel = 0.25): void {
+  private playNoise(
+    durationSec: number,
+    filterFreq: number,
+    gainLevel = 0.25,
+    startDelaySec = 0
+  ): void {
     if (this.muted || this.volume <= 0.01) return;
     const ctx = this.ensureContext();
     if (!ctx || !this.masterGain || !this.noiseBuffer) return;
 
-    const now = ctx.currentTime;
+    const startTime = ctx.currentTime + Math.max(0, startDelaySec);
     const src = ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
 
     const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(filterFreq, now);
+    filter.frequency.setValueAtTime(filterFreq, startTime);
 
     const gain = ctx.createGain();
-    gain.gain.setValueAtTime(gainLevel, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + durationSec);
+    gain.gain.setValueAtTime(gainLevel, startTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, startTime + durationSec);
 
     src.connect(filter);
     filter.connect(gain);
     gain.connect(this.masterGain);
-    src.start(now);
-    src.stop(now + durationSec + 0.01);
+    src.onended = () => {
+      src.disconnect();
+      filter.disconnect();
+      gain.disconnect();
+    };
+    src.start(startTime);
+    src.stop(startTime + durationSec + 0.01);
   }
 
   playWeaponFire(weapon: WeaponId, level: 1 | 2 | 3): void {
@@ -213,14 +229,14 @@ class ChiptuneAudioEngine {
 
   playPickup(isOneUp = false): void {
     if (isOneUp) {
-      this.playTone('square', 523.25, 523.25, 0.08, 0.18);
-      setTimeout(() => this.playTone('square', 659.25, 659.25, 0.08, 0.18), 75);
-      setTimeout(() => this.playTone('square', 783.99, 783.99, 0.12, 0.18), 150);
-      setTimeout(() => this.playTone('square', 1046.5, 1046.5, 0.2, 0.2), 230);
+      this.playTone('square', NOTE_FREQ.C5, NOTE_FREQ.C5, 0.08, 0.18, 0);
+      this.playTone('square', NOTE_FREQ.E5, NOTE_FREQ.E5, 0.08, 0.18, 0.075);
+      this.playTone('square', NOTE_FREQ.G5, NOTE_FREQ.G5, 0.12, 0.18, 0.15);
+      this.playTone('square', 1046.5, 1046.5, 0.2, 0.2, 0.23);
       return;
     }
-    this.playTone('square', 440, 880, 0.09, 0.15);
-    setTimeout(() => this.playTone('square', 660, 1100, 0.1, 0.15), 60);
+    this.playTone('square', 440, 880, 0.09, 0.15, 0);
+    this.playTone('square', 660, 1100, 0.1, 0.15, 0.06);
   }
 
   playPlayerDeath(): void {
@@ -230,16 +246,14 @@ class ChiptuneAudioEngine {
 
   playBossSiren(): void {
     for (let i = 0; i < 3; i++) {
-      setTimeout(() => {
-        this.playTone('sawtooth', 360, 720, 0.22, 0.18);
-      }, i * 320);
+      this.playTone('sawtooth', 360, 720, 0.22, 0.18, i * 0.32);
     }
   }
 
   playStageClear(): void {
-    const notes = [523.25, 659.25, 783.99, 1046.5];
+    const notes = [NOTE_FREQ.C5, NOTE_FREQ.E5, NOTE_FREQ.G5, 1046.5];
     notes.forEach((n, idx) => {
-      setTimeout(() => this.playTone('square', n, n, 0.14, 0.18), idx * 110);
+      this.playTone('square', n, n, 0.14, 0.18, idx * 0.11);
     });
   }
 
@@ -252,45 +266,59 @@ class ChiptuneAudioEngine {
   }
 
   startMusic(theme: MusicTheme): void {
+    if (typeof window === 'undefined') return;
     if (this.currentTheme === theme && this.stepTimer !== null) return;
     this.stopMusic();
     this.currentTheme = theme;
     this.stepIdx = 0;
     this.musicPaused = false;
+    this.nextNoteTime = this.ctx ? this.ctx.currentTime + 0.04 : 0;
 
     const pattern = MUSIC_PATTERNS[theme];
-    const stepMs = Math.round((60 / pattern.bpm / 2) * 1000);
+    const stepSec = 60 / pattern.bpm / 2;
+    const scheduleAheadSec = 0.12;
 
     this.stepTimer = window.setInterval(() => {
       if (this.musicPaused || this.muted || this.volume <= 0.01) return;
       if (!this.ctx || this.ctx.state !== 'running') return;
 
-      const idx = this.stepIdx % pattern.bass.length;
-      const bassNote = pattern.bass[idx];
-      const leadNote = pattern.lead[idx];
-
-      if (bassNote > 0) {
-        this.playTone('triangle', bassNote, bassNote, stepMs / 1000 * 0.85, 0.13);
-      }
-      if (leadNote > 0) {
-        this.playTone('square', leadNote, leadNote, stepMs / 1000 * 0.7, 0.075);
-      }
-      if (idx % 4 === 0) {
-        this.playNoise(0.03, 900, 0.06);
-      } else if (idx % 2 === 1) {
-        this.playNoise(0.02, 4200, 0.035);
+      if (this.nextNoteTime < this.ctx.currentTime - stepSec * 2) {
+        this.nextNoteTime = this.ctx.currentTime + 0.02;
       }
 
-      this.stepIdx++;
-    }, stepMs);
+      while (this.nextNoteTime < this.ctx.currentTime + scheduleAheadSec) {
+        const delay = Math.max(0, this.nextNoteTime - this.ctx.currentTime);
+        const idx = this.stepIdx % pattern.bass.length;
+        const bassNote = pattern.bass[idx] ?? 0;
+        const leadNote = pattern.lead[idx] ?? 0;
+
+        if (bassNote > 0) {
+          this.playTone('triangle', bassNote, bassNote, stepSec * 0.85, 0.13, delay);
+        }
+        if (leadNote > 0) {
+          this.playTone('square', leadNote, leadNote, stepSec * 0.7, 0.075, delay);
+        }
+        if (idx % 4 === 0) {
+          this.playNoise(0.03, 900, 0.06, delay);
+        } else if (idx % 2 === 1) {
+          this.playNoise(0.02, 4200, 0.035, delay);
+        }
+
+        this.nextNoteTime += stepSec;
+        this.stepIdx++;
+      }
+    }, 25);
   }
 
   setMusicPaused(paused: boolean): void {
     this.musicPaused = paused;
+    if (!paused && this.ctx) {
+      this.nextNoteTime = this.ctx.currentTime + 0.03;
+    }
   }
 
   stopMusic(): void {
-    if (this.stepTimer !== null) {
+    if (typeof window !== 'undefined' && this.stepTimer !== null) {
       window.clearInterval(this.stepTimer);
       this.stepTimer = null;
     }

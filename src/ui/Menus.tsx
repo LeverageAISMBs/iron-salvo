@@ -1,4 +1,9 @@
 import React, { useMemo, useState } from 'react';
+import {
+  BASIC_INSTRUCTIONS,
+  CONTROL_LAYOUT_LIST,
+  CONTROL_LAYOUTS,
+} from '../data/controls';
 import { HERO_LIST } from '../data/heroes';
 import { getHeroSprites } from '../data/sprites';
 import { sanitizeInitials } from '../engine/rules';
@@ -21,8 +26,10 @@ function ProceduralPortraitSvg({ heroId, className }: PortraitSvgProps): React.R
     const out: { x: number; y: number; fill: string }[] = [];
     for (let y = 0; y < def.rows.length; y++) {
       const row = def.rows[y];
+      if (!row) continue;
       for (let x = 0; x < row.length; x++) {
         const ch = row[x];
+        if (!ch) continue;
         const fill = def.palette[ch];
         if (fill) out.push({ x, y, fill });
       }
@@ -37,8 +44,8 @@ function ProceduralPortraitSvg({ heroId, className }: PortraitSvgProps): React.R
       shapeRendering="crispEdges"
       aria-label={`${heroId} pixel portrait`}
     >
-      {rects.map((r, idx) => (
-        <rect key={idx} x={r.x} y={r.y} width={1} height={1} fill={r.fill} />
+      {rects.map((r) => (
+        <rect key={`${r.x}-${r.y}`} x={r.x} y={r.y} width={1} height={1} fill={r.fill} />
       ))}
     </svg>
   );
@@ -87,6 +94,50 @@ function TitleEmblemSvg(): React.ReactElement {
   );
 }
 
+interface HighScoreSubmissionProps {
+  onSubmitHighScore: (initials: string) => void;
+}
+
+function HighScoreSubmission({ onSubmitHighScore }: HighScoreSubmissionProps): React.ReactElement {
+  const [initialsInput, setInitialsInput] = useState('ACE');
+  const [scoreSaved, setScoreSaved] = useState(false);
+
+  if (scoreSaved) {
+    return <div className="text-xs font-bold text-emerald-400">RECORD SAVED TO HALL OF VALOR</div>;
+  }
+
+  return (
+    <form
+      className="space-y-2 p-3 bg-slate-900 border border-amber-400/60"
+      onSubmit={(e) => {
+        e.preventDefault();
+        onSubmitHighScore(sanitizeInitials(initialsInput));
+        setScoreSaved(true);
+      }}
+    >
+      <label htmlFor="initials-entry" className="block text-xs font-bold text-amber-300">
+        NEW HIGH SCORE! ENTER 3-LETTER INITIALS
+      </label>
+      <div className="flex justify-center gap-2">
+        <input
+          id="initials-entry"
+          type="text"
+          maxLength={3}
+          value={initialsInput}
+          onChange={(e) => setInitialsInput(e.target.value.toUpperCase())}
+          className="w-24 px-2 py-1 text-center text-sm font-bold tracking-widest bg-slate-950 border border-amber-400 text-white uppercase"
+        />
+        <button
+          type="submit"
+          className="px-4 py-1 bg-amber-400 text-slate-950 text-xs font-bold cursor-pointer"
+        >
+          SAVE
+        </button>
+      </div>
+    </form>
+  );
+}
+
 interface MenusProps {
   hud: HudSnapshot;
   playerCount: 1 | 2;
@@ -94,6 +145,7 @@ interface MenusProps {
   p2Hero: HeroId;
   settings: GameSettings;
   highScores: HighScoreEntry[];
+  controlsReturnScreen: 'TITLE' | 'OPTIONS' | 'PAUSED';
   onGoScreen: (screen: HudSnapshot['screen']) => void;
   onSelectMode: (count: 1 | 2) => void;
   onSelectHeroes: (p1: HeroId, p2: HeroId) => void;
@@ -106,13 +158,14 @@ interface MenusProps {
   onSubmitHighScore: (initials: string) => void;
 }
 
-export function Menus({
+export const Menus = React.memo(function Menus({
   hud,
   playerCount,
   p1Hero,
   p2Hero,
   settings,
   highScores,
+  controlsReturnScreen,
   onGoScreen,
   onSelectMode,
   onSelectHeroes,
@@ -124,8 +177,7 @@ export function Menus({
   onNextStage,
   onSubmitHighScore,
 }: MenusProps): React.ReactElement | null {
-  const [initialsInput, setInitialsInput] = useState('ACE');
-  const [scoreSaved, setScoreSaved] = useState(false);
+  const activeLayout = CONTROL_LAYOUTS[settings.controlLayout];
 
   if (hud.attractMode) {
     return (
@@ -147,9 +199,9 @@ export function Menus({
   }
 
   return (
-    <div className="absolute inset-0 flex items-center justify-center p-4 pointer-events-auto bg-slate-950/75">
+    <div className="absolute inset-0 flex items-center justify-center p-3 sm:p-4 pointer-events-auto bg-slate-950/75 overflow-y-auto">
       {hud.screen === 'TITLE' && (
-        <div className="w-full max-w-lg text-center space-y-5 p-6 bg-slate-950/90 border-2 border-amber-400 shadow-2xl">
+        <div className="w-full max-w-lg text-center space-y-5 p-6 bg-slate-950/90 border-2 border-amber-400 shadow-2xl my-auto">
           <TitleEmblemSvg />
           <p className="text-xs font-bold tracking-widest text-amber-300 animate-pulse">
             INSERT COIN · PRESS START
@@ -169,7 +221,7 @@ export function Menus({
                 onClick={() => onGoScreen('CONTROLS')}
                 className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-100 font-bold text-xs tracking-wider border border-slate-600 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
-                CONTROLS
+                CONTROLS &amp; GUIDE
               </button>
               <button
                 type="button"
@@ -187,8 +239,8 @@ export function Menus({
               </button>
             </div>
           </div>
-          <p className="text-[10px] text-slate-400 tracking-wide whitespace-nowrap">
-            WASD Move · J Shoot · K Jump · L Swap · Space Grenade · Esc Pause
+          <p className="text-[10px] text-slate-400 tracking-wide">
+            {activeLayout.summary} · Esc Pause
           </p>
         </div>
       )}
@@ -343,45 +395,158 @@ export function Menus({
       )}
 
       {hud.screen === 'CONTROLS' && (
-        <div className="w-full max-w-xl p-5 bg-slate-950/95 border-2 border-amber-400 space-y-4">
-          <h2 className="text-base font-bold tracking-widest text-amber-400">COMBAT CONTROLS</h2>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-            <div className="p-3 bg-slate-900 border border-slate-700 space-y-1.5">
-              <div className="font-bold text-amber-300">PLAYER 1 (KEYBOARD)</div>
-              <div className="text-slate-200">Move / 8-Dir Aim: W A S D</div>
-              <div className="text-slate-200">Shoot / Charge Rail: J</div>
-              <div className="text-slate-200">Jump / Drop (S+K): K</div>
-              <div className="text-slate-200">Switch Weapon: L</div>
-              <div className="text-slate-200">Aim-Lock / Slide (S+Shift): Left Shift</div>
-              <div className="text-slate-200">Throw Grenade: Space</div>
+        <div className="w-full max-w-2xl p-3 sm:p-4 bg-slate-950/95 border-2 border-amber-400 space-y-2 my-auto">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-bold tracking-widest text-amber-400">
+              CONTROLS &amp; FIELD MANUAL
+            </h2>
+            <span className="text-[11px] font-bold text-slate-300">
+              ACTIVE: <span className="text-amber-300">{activeLayout.name}</span>
+            </span>
+          </div>
+
+          {/* 3 Layout Preset Options */}
+          <div className="space-y-1">
+            <div className="text-[10px] font-bold tracking-wider text-slate-300">
+              SELECT KEYBOARD LAYOUT
             </div>
-            <div className="p-3 bg-slate-900 border border-slate-700 space-y-1.5">
-              <div className="font-bold text-sky-300">PLAYER 2 (KEYBOARD)</div>
-              <div className="text-slate-200">Move / 8-Dir Aim: Arrow Keys</div>
-              <div className="text-slate-200">Shoot / Charge Rail: Numpad 1</div>
-              <div className="text-slate-200">Jump / Drop: Numpad 2</div>
-              <div className="text-slate-200">Switch Weapon: Numpad 3</div>
-              <div className="text-slate-200">Aim-Lock / Slide: Right Shift</div>
-              <div className="text-slate-200">Grenade / Join Mid-Game: Num 0 / Num Enter</div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+              {CONTROL_LAYOUT_LIST.map((layout) => {
+                const selected = settings.controlLayout === layout.id;
+                return (
+                  <button
+                    key={layout.id}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() =>
+                      onUpdateSettings({ ...settings, controlLayout: layout.id })
+                    }
+                    className={`p-2 text-left border-2 transition-colors cursor-pointer ${
+                      selected
+                        ? 'bg-amber-400/15 border-amber-400 text-white'
+                        : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-500'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[11px] font-bold text-amber-300">{layout.name}</span>
+                      <span className="text-[9px] font-bold px-1 py-0.5 bg-slate-800 text-slate-200 border border-slate-600">
+                        {layout.badge}
+                      </span>
+                    </div>
+                    <div className="text-[10px] text-slate-300 mt-0.5 leading-tight">
+                      {layout.summary}
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           </div>
-          <div className="p-3 bg-slate-900 border border-slate-700 text-xs text-slate-300">
-            STANDARD GAMEPAD: D-Pad/Stick Move &amp; Aim · X/RT Shoot · A Jump · B Grenade · Y/RB Weapon · LB Aim-Lock · Start Join/Pause
+
+          {/* Live Key Mappings for Selected Layout */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[11px]">
+            <div className="p-2 bg-slate-900 border border-slate-700 space-y-0.5 leading-tight">
+              <div className="font-bold text-amber-300 pb-0.5 border-b border-slate-800">
+                PLAYER 1 ({activeLayout.name})
+              </div>
+              <div className="flex justify-between gap-2 text-slate-200">
+                <span className="text-slate-400">Move / 8-Dir Aim</span>
+                <span className="font-bold text-white text-right">{activeLayout.p1Labels.moveAim}</span>
+              </div>
+              <div className="flex justify-between gap-2 text-slate-200">
+                <span className="text-slate-400">Jump / Drop</span>
+                <span className="font-bold text-amber-300 text-right">{activeLayout.p1Labels.jumpDrop}</span>
+              </div>
+              <div className="flex justify-between gap-2 text-slate-200">
+                <span className="text-slate-400">Shoot / Charge Rail</span>
+                <span className="font-bold text-white text-right">{activeLayout.p1Labels.shoot}</span>
+              </div>
+              <div className="flex justify-between gap-2 text-slate-200">
+                <span className="text-slate-400">Throw Grenade</span>
+                <span className="font-bold text-white text-right">{activeLayout.p1Labels.grenade}</span>
+              </div>
+              <div className="flex justify-between gap-2 text-slate-200">
+                <span className="text-slate-400">Switch Weapon</span>
+                <span className="font-bold text-white text-right">{activeLayout.p1Labels.swapWeapon}</span>
+              </div>
+              <div className="flex justify-between gap-2 text-slate-200">
+                <span className="text-slate-400">Aim-Lock / Slide</span>
+                <span className="font-bold text-white text-right">{activeLayout.p1Labels.aimLockSlide}</span>
+              </div>
+            </div>
+
+            <div className="p-2 bg-slate-900 border border-slate-700 space-y-0.5 leading-tight">
+              <div className="font-bold text-sky-300 pb-0.5 border-b border-slate-800">
+                PLAYER 2 (CO-OP KEYBOARD)
+              </div>
+              <div className="flex justify-between gap-2 text-slate-200">
+                <span className="text-slate-400">Move / 8-Dir Aim</span>
+                <span className="font-bold text-white text-right">{activeLayout.p2Labels.moveAim}</span>
+              </div>
+              <div className="flex justify-between gap-2 text-slate-200">
+                <span className="text-slate-400">Jump / Drop</span>
+                <span className="font-bold text-sky-300 text-right">{activeLayout.p2Labels.jumpDrop}</span>
+              </div>
+              <div className="flex justify-between gap-2 text-slate-200">
+                <span className="text-slate-400">Shoot / Charge Rail</span>
+                <span className="font-bold text-white text-right">{activeLayout.p2Labels.shoot}</span>
+              </div>
+              <div className="flex justify-between gap-2 text-slate-200">
+                <span className="text-slate-400">Throw Grenade</span>
+                <span className="font-bold text-white text-right">{activeLayout.p2Labels.grenade}</span>
+              </div>
+              <div className="flex justify-between gap-2 text-slate-200">
+                <span className="text-slate-400">Switch Weapon</span>
+                <span className="font-bold text-white text-right">{activeLayout.p2Labels.swapWeapon}</span>
+              </div>
+              <div className="flex justify-between gap-2 text-slate-200">
+                <span className="text-slate-400">Aim-Lock · Join</span>
+                <span className="font-bold text-white text-right">
+                  {activeLayout.p2Labels.aimLockSlide} · {activeLayout.p2Labels.joinOrStart}
+                </span>
+              </div>
+            </div>
           </div>
-          <div className="text-right">
+
+          {/* Basic Instructions */}
+          <div className="space-y-1">
+            <div className="text-[10px] font-bold tracking-wider text-amber-300">
+              BASIC INSTRUCTIONS
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[10px]">
+              {BASIC_INSTRUCTIONS.map((tip) => (
+                <div key={tip.title} className="p-2 bg-slate-900/90 border border-slate-700 leading-tight">
+                  <div className="font-bold text-white">{tip.title}</div>
+                  <div className="text-slate-300 mt-0.5">{tip.detail}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="px-2 py-1.5 bg-slate-900 border border-slate-700 text-[10px] text-slate-300">
+            GAMEPAD: D-Pad/Stick Move &amp; Aim · A Jump · X/RT Shoot · B Grenade · Y/RB Weapon · LB Aim-Lock · Start Join/Pause
+          </div>
+
+          <div className="flex items-center justify-between pt-0.5">
+            <span className="text-[10px] text-slate-400">
+              Press Esc or P anytime during combat to pause or swap layouts.
+            </span>
             <button
               type="button"
-              onClick={() => onGoScreen('TITLE')}
-              className="px-5 py-2 bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-bold cursor-pointer"
+              onClick={() => onGoScreen(controlsReturnScreen)}
+              className="px-4 py-1.5 bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-bold cursor-pointer whitespace-nowrap shrink-0"
             >
-              DONE
+              {controlsReturnScreen === 'PAUSED'
+                ? 'BACK TO PAUSE'
+                : controlsReturnScreen === 'OPTIONS'
+                ? 'BACK TO OPTIONS'
+                : 'DONE'}
             </button>
           </div>
         </div>
       )}
 
       {hud.screen === 'OPTIONS' && (
-        <div className="w-full max-w-md p-5 bg-slate-950/95 border-2 border-amber-400 space-y-4">
+        <div className="w-full max-w-lg p-5 bg-slate-950/95 border-2 border-amber-400 space-y-4 my-auto">
           <h2 className="text-base font-bold tracking-widest text-amber-400">CABINET OPTIONS</h2>
 
           <div className="space-y-3 text-xs">
@@ -442,6 +607,38 @@ export function Menus({
                 ))}
               </div>
             </div>
+
+            <div className="space-y-1.5 pt-1 border-t border-slate-800">
+              <div className="flex items-center justify-between">
+                <span className="text-slate-200 font-bold">CONTROL LAYOUT</span>
+                <button
+                  type="button"
+                  onClick={() => onGoScreen('CONTROLS')}
+                  className="text-[11px] font-bold text-amber-300 hover:text-amber-200 underline cursor-pointer"
+                >
+                  VIEW FULL GUIDE
+                </button>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {CONTROL_LAYOUT_LIST.map((layout) => (
+                  <button
+                    key={layout.id}
+                    type="button"
+                    onClick={() =>
+                      onUpdateSettings({ ...settings, controlLayout: layout.id })
+                    }
+                    className={`px-2 py-1.5 text-[11px] font-bold border cursor-pointer ${
+                      settings.controlLayout === layout.id
+                        ? 'bg-amber-400 text-slate-950 border-amber-300'
+                        : 'bg-slate-800 text-slate-300 border-slate-600 hover:bg-slate-700'
+                    }`}
+                  >
+                    {layout.name}
+                  </button>
+                ))}
+              </div>
+              <div className="text-[10px] text-slate-400">{activeLayout.summary}</div>
+            </div>
           </div>
 
           <div className="text-right pt-2">
@@ -469,7 +666,7 @@ export function Menus({
             </div>
             {highScores.map((entry, idx) => (
               <div
-                key={`${entry.initials}-${idx}`}
+                key={`${entry.date}-${entry.initials}-${entry.score}-${idx}`}
                 className="grid grid-cols-5 px-3 py-1.5 text-xs tabular-nums border-b border-slate-800 last:border-b-0"
               >
                 <span className="text-amber-400 font-bold">#{idx + 1}</span>
@@ -495,7 +692,7 @@ export function Menus({
       )}
 
       {hud.screen === 'PAUSED' && (
-        <div className="w-full max-w-sm p-5 bg-slate-950/95 border-2 border-amber-400 text-center space-y-3">
+        <div className="w-full max-w-sm p-5 bg-slate-950/95 border-2 border-amber-400 text-center space-y-3 my-auto">
           <h2 className="text-lg font-bold tracking-widest text-amber-400">MISSION PAUSED</h2>
           <div className="text-xs text-slate-400">
             STAGE {hud.stageIndex} · {hud.stageName}
@@ -507,6 +704,13 @@ export function Menus({
               className="px-4 py-2 bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-bold tracking-wider cursor-pointer"
             >
               RESUME
+            </button>
+            <button
+              type="button"
+              onClick={() => onGoScreen('CONTROLS')}
+              className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-amber-300 text-xs font-bold border border-slate-600 cursor-pointer"
+            >
+              CONTROLS &amp; LAYOUT ({activeLayout.name})
             </button>
             <button
               type="button"
@@ -629,49 +833,18 @@ export function Menus({
             </div>
           </div>
 
-          {hud.qualifiesHighScore && !scoreSaved && (
-            <form
-              className="space-y-2 p-3 bg-slate-900 border border-amber-400/60"
-              onSubmit={(e) => {
-                e.preventDefault();
-                onSubmitHighScore(sanitizeInitials(initialsInput));
-                setScoreSaved(true);
-              }}
-            >
-              <label htmlFor="initials-entry" className="block text-xs font-bold text-amber-300">
-                NEW HIGH SCORE! ENTER 3-LETTER INITIALS
-              </label>
-              <div className="flex justify-center gap-2">
-                <input
-                  id="initials-entry"
-                  type="text"
-                  maxLength={3}
-                  value={initialsInput}
-                  onChange={(e) => setInitialsInput(e.target.value.toUpperCase())}
-                  className="w-24 px-2 py-1 text-center text-sm font-bold tracking-widest bg-slate-950 border border-amber-400 text-white uppercase"
-                />
-                <button
-                  type="submit"
-                  className="px-4 py-1 bg-amber-400 text-slate-950 text-xs font-bold cursor-pointer"
-                >
-                  SAVE
-                </button>
-              </div>
-            </form>
-          )}
-
-          {scoreSaved && (
-            <div className="text-xs font-bold text-emerald-400">RECORD SAVED TO HALL OF VALOR</div>
+          {hud.qualifiesHighScore && (
+            <HighScoreSubmission
+              key={hud.campaignRunId}
+              onSubmitHighScore={onSubmitHighScore}
+            />
           )}
 
           <div className="flex flex-wrap justify-center gap-2">
             <button
               type="button"
               data-start="true"
-              onClick={() => {
-                setScoreSaved(false);
-                onLaunchGame();
-              }}
+              onClick={onLaunchGame}
               className="px-5 py-2 bg-red-600 hover:bg-red-500 text-white text-xs font-bold border-2 border-amber-400 cursor-pointer"
             >
               PLAY AGAIN
@@ -695,4 +868,4 @@ export function Menus({
       )}
     </div>
   );
-}
+});

@@ -21,9 +21,10 @@ function buildSpriteCanvas(
 
   for (let y = 0; y < def.rows.length; y++) {
     const row = def.rows[y];
+    if (!row) continue;
     for (let x = 0; x < row.length; x++) {
       const token = row[x];
-      if (token === '.' || token === ' ') continue;
+      if (!token || token === '.' || token === ' ') continue;
       const color = whiteFlash ? '#FFFFFF' : def.palette[token];
       if (!color) continue;
       ctx.fillStyle = color;
@@ -65,7 +66,7 @@ class SpriteBank {
     let suffix: string = anim;
     if (anim === 'RUN') {
       const idx = Math.abs(runFrame) % sprites.run.length;
-      def = sprites.run[idx];
+      def = sprites.run[idx] ?? sprites.idle;
       suffix = `RUN_${idx}`;
     } else if (anim === 'JUMP') def = sprites.jump;
     else if (anim === 'CROUCH') def = sprites.crouch;
@@ -79,18 +80,14 @@ class SpriteBank {
     ctx.drawImage(img, Math.round(x), Math.round(y));
   }
 
-  getHeroPortraitCanvas(heroId: HeroId): HTMLCanvasElement {
-    const def = getHeroSprites(heroId).portrait;
-    return this.getOrCreate(`HERO_PORTRAIT_${heroId}`, def).normal;
-  }
-
   drawEnemy(
     ctx: CanvasRenderingContext2D,
     key: string,
     x: number,
     y: number,
     facing: 1 | -1,
-    flash: boolean
+    flash: boolean,
+    wallAttached?: 'CEILING' | 'WALL_LEFT' | 'WALL_RIGHT'
   ): boolean {
     const def = ENEMY_SPRITES[key];
     if (!def) return false;
@@ -102,7 +99,23 @@ class SpriteBank {
       : facing === 1
       ? pair.normal
       : pair.flipped;
-    ctx.drawImage(img, Math.round(x), Math.round(y));
+    const rx = Math.round(x);
+    const ry = Math.round(y);
+    if (wallAttached === 'CEILING') {
+      ctx.save();
+      ctx.translate(rx + Math.round(def.width * 0.5), ry + Math.round(def.height * 0.5));
+      ctx.scale(1, -1);
+      ctx.drawImage(img, -Math.round(def.width * 0.5), -Math.round(def.height * 0.5));
+      ctx.restore();
+    } else if (wallAttached === 'WALL_LEFT' || wallAttached === 'WALL_RIGHT') {
+      ctx.save();
+      ctx.translate(rx + Math.round(def.width * 0.5), ry + Math.round(def.height * 0.5));
+      ctx.rotate(wallAttached === 'WALL_LEFT' ? Math.PI * 0.5 : -Math.PI * 0.5);
+      ctx.drawImage(img, -Math.round(def.width * 0.5), -Math.round(def.height * 0.5));
+      ctx.restore();
+    } else {
+      ctx.drawImage(img, rx, ry);
+    }
     return true;
   }
 

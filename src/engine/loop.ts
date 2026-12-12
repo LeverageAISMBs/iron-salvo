@@ -10,7 +10,7 @@ export class FixedTimestepLoop {
 
   constructor(
     private readonly onFixedUpdate: () => void,
-    private readonly onRender: () => void
+    private readonly onRender: (alpha: number) => void
   ) {}
 
   start(): void {
@@ -32,8 +32,12 @@ export class FixedTimestepLoop {
         this.accumulator -= FIXED_DT;
         steps++;
       }
+      if (steps === 4) {
+        this.accumulator = 0;
+      }
 
-      this.onRender();
+      const alpha = this.accumulator / FIXED_DT;
+      this.onRender(alpha);
       this.rafId = requestAnimationFrame(tick);
     };
 
