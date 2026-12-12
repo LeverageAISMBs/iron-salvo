@@ -1,0 +1,6 @@
+{
+  "name": "IRON SALVO",
+  "description": "Original 16-bit arcade run-and-gun side-scrolling shooter with 2-player co-op, 7 upgradable weapons, 5 stages, and 5 multi-phase bosses.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
